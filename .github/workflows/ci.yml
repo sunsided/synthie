@@ -327,7 +327,9 @@ jobs:
       - uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:
           tool: cargo-fuzz
-      - run: cargo +nightly fuzz build
+      # The prebuilt cargo-fuzz is a musl binary and defaults to its own target, whose
+      # static libc the sanitizer rejects; name the glibc target.
+      - run: cargo +nightly fuzz build --target x86_64-unknown-linux-gnu
         working-directory: crates/synthie/fuzz
       - run: cargo fmt --all --check && cargo +nightly clippy --all-targets -- -D warnings
         working-directory: crates/synthie/fuzz
