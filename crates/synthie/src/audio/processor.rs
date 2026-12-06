@@ -204,6 +204,17 @@ impl AudioChannel {
         self.age_counter = 0;
     }
 
+    /// Release the arpeggiator's note and forget its held keys: called when
+    /// the arp is switched off, so neither a note keeps ringing nor stale
+    /// keys play once it is switched back on.
+    #[cfg(feature = "arp")]
+    fn stop_arp(&mut self) {
+        if let Some(note) = self.arp.sounding.take() {
+            self.voice_note_off(note);
+        }
+        self.arp.panic();
+    }
+
     /// Tick the arpeggiator, then render one sample: the unscaled sum of all
     /// voices.
     fn process(&mut self, sample_rate: f32) -> f32 {
@@ -400,9 +411,7 @@ impl<const N: usize> SynthProcessor<N> {
     /// Load a sanitized copy of `patch` into channel `ch`; unknown channels
     /// are ignored. Channel 0's patch also reconfigures the shared reverb.
     fn load_patch(&mut self, ch: ChannelNo, patch: &SynthParams) {
-        if let Some(channel) = self.channels.get_mut(ch.as_usize()) {
-            channel.params = sanitized(patch);
-        }
+        self.edit_channel(ch, |channel| channel.params = sanitized(patch));
         if ch == ChannelNo::DEFAULT {
             self.apply_reverb_params();
         }
@@ -411,11 +420,25 @@ impl<const N: usize> SynthProcessor<N> {
     /// Set one parameter of channel `ch`'s patch; unknown channels are
     /// ignored. Reverb parameters on channel 0 reconfigure the shared reverb.
     fn set_param(&mut self, ch: ChannelNo, param: Param, value: f32) {
-        if let Some(channel) = self.channels.get_mut(ch.as_usize()) {
-            param.set(&mut channel.params, value);
-        }
+        self.edit_channel(ch, |channel| param.set(&mut channel.params, value));
         if ch == ChannelNo::DEFAULT && matches!(param, Param::ReverbSize | Param::ReverbDamping) {
             self.apply_reverb_params();
+        }
+    }
+
+    /// Apply `edit` to channel `ch`'s patch; unknown channels are ignored.
+    /// Switching the arpeggiator off this way stops it (see
+    /// `AudioChannel::stop_arp`), whichever event did it.
+    fn edit_channel(&mut self, ch: ChannelNo, edit: impl FnOnce(&mut AudioChannel)) {
+        let Some(channel) = self.channels.get_mut(ch.as_usize()) else {
+            return;
+        };
+        #[cfg(feature = "arp")]
+        let was_on = channel.params.arp.enabled;
+        edit(channel);
+        #[cfg(feature = "arp")]
+        if was_on && !channel.params.arp.enabled {
+            channel.stop_arp();
         }
     }
 
@@ -440,9 +463,7 @@ impl<const N: usize> SynthProcessor<N> {
                 }
                 #[cfg(feature = "arp")]
                 AudioEvent::ArpEnabled(ch, enabled) => {
-                    if let Some(channel) = self.channels.get_mut(ch.as_usize()) {
-                        channel.params.arp.enabled = *enabled;
-                    }
+                    self.edit_channel(*ch, |channel| channel.params.arp.enabled = *enabled);
                 }
                 AudioEvent::PitchBend(ch, semitones) => {
                     if let Some(channel) = self.channels.get_mut(ch.as_usize()) {
@@ -1188,6 +1209,39 @@ mod tests {
         // A knob turn resends the patch, whose own note list is empty.
         proc.process_block(&[AudioEvent::LoadPatch(Box::new(patch))], &mut buf, 1);
         assert_eq!(proc.channels[0].arp.notes(), [MidiNote::MIDDLE_C]);
+    }
+
+    #[cfg(feature = "arp")]
+    #[test]
+    fn switching_the_arp_off_releases_its_note_and_forgets_the_keys() {
+        let mut proc = make();
+        let mut buf = vec![0.0_f32; 256];
+        proc.process_block(
+            &[
+                AudioEvent::ArpEnabled(ChannelNo::DEFAULT, true),
+                AudioEvent::NoteOn(MidiNote::MIDDLE_C),
+            ],
+            &mut buf,
+            1,
+        );
+        assert!(proc.channels[0].arp.sounding.is_some());
+
+        proc.process_block(
+            &[AudioEvent::SetParam(
+                ChannelNo::DEFAULT,
+                Param::ArpEnabled,
+                0.0,
+            )],
+            &mut buf,
+            1,
+        );
+        let channel = &proc.channels[0];
+        assert_eq!(channel.arp.notes(), &[] as &[MidiNote]);
+        assert!(channel.arp.sounding.is_none());
+        assert!(
+            channel.slots.iter().all(|s| s.note.is_none()),
+            "voice released"
+        );
     }
 
     #[cfg(feature = "arp")]
