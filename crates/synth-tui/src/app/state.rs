@@ -461,7 +461,13 @@ impl AppState {
             ParamKind::Toggle => t,
         };
         param.set(&mut self.params, value);
-        self.push_params();
+        // One value, not the whole patch: no box to allocate and free per
+        // controller message.
+        self.send(AudioEvent::SetParam(
+            ChannelNo::DEFAULT,
+            param,
+            param.get(&self.params),
+        ));
     }
 
     /// Record a note-off and forward it to the audio thread.
@@ -1263,6 +1269,22 @@ mod tests {
         state.turn_knob(ROW_KNOBS, 0.999);
         assert!((state.params.global.volume - 0.5).abs() < 1e-6);
         assert_eq!(state.knob_count, 0);
+    }
+
+    #[test]
+    fn a_knob_sends_only_its_parameter() {
+        let (tx, rx) = crossbeam_channel::unbounded();
+        let mut state = AppState::new(tx);
+        rx.try_iter().for_each(drop); // the built-in seed
+        state.turn_knob(ROW_KNOBS + 3, 0.5);
+        let sent: Vec<_> = rx.try_iter().collect();
+        assert!(
+            matches!(
+                sent.as_slice(),
+                [AudioEvent::SetParam(ChannelNo::DEFAULT, Param::Volume, v)] if (v - 0.5).abs() < 1e-6
+            ),
+            "{sent:?}"
+        );
     }
 
     #[test]
