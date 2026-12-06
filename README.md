@@ -15,11 +15,11 @@ A polyphonic DSP engine library for Rust. Ships with a terminal synthesizer as i
 
 | Crate | Type | Description |
 |---|---|---|
-| [`synthie`](crates/synthie/) | library | DSP engine: oscillators, envelopes, filter, LFO, reverb, preset system |
-| [`synth-tui`](crates/synth-tui/) | binary | Terminal synthesizer — interactive demo of the engine |
-| [`synthie-tracker`](crates/synthie-tracker/) | binary | **Step-sequencer tracker TUI** — 4-channel pattern editor with drum track |
-| [`synthie-ui`](crates/synthie-ui/) | library | Shared neon look for both TUIs — palette, panels, meters, piano strip, scope |
-| [`synthie-wasm`](crates/synthie-wasm/) | npm package | WebAssembly bindings, published as [`@sunsided/synthie`](crates/synthie-wasm/npm/README.md) for browsers (AudioWorklet) and Node.js |
+| [`synthie`](https://github.com/sunsided/synthie/tree/main/crates/synthie/) | library | DSP engine: oscillators, envelopes, filter, LFO, reverb, preset system |
+| [`synth-tui`](https://github.com/sunsided/synthie/tree/main/crates/synth-tui/) | binary | Terminal synthesizer — interactive demo of the engine |
+| [`synthie-tracker`](https://github.com/sunsided/synthie/tree/main/crates/synthie-tracker/) | binary | **Step-sequencer tracker TUI** — 4-channel pattern editor with drum track |
+| [`synthie-ui`](https://github.com/sunsided/synthie/tree/main/crates/synthie-ui/) | library | Shared neon look for both TUIs — palette, panels, meters, piano strip, scope |
+| [`synthie-wasm`](https://github.com/sunsided/synthie/tree/main/crates/synthie-wasm/) | npm package | WebAssembly bindings, published as [`@sunsided/synthie`](https://github.com/sunsided/synthie/blob/main/crates/synthie-wasm/npm/README.md) for browsers (AudioWorklet) and Node.js |
 
 ## Library
 
@@ -79,7 +79,7 @@ A step sequencer with up to 128 steps (eight bars of 16ths), 4 independent synth
 
 It starts with the Lazy Jones / Kernkraft 400 hook loaded: the line's melody and bass split across two tracks, the off-beat sub-bass on the second pass, and four-on-the-floor drums. It is the same song as `synthie::songs::lazy_jones` and the `lazy_jones` example (`task example`). Press `Space` to play.
 
-![Tracker screenshot](docs/screenshot-tracker.png)
+![Tracker screenshot](https://raw.githubusercontent.com/sunsided/synthie/main/docs/screenshot-tracker.png)
 
 ```sh
 task tracker          # or: cargo run -p synthie-tracker --release
@@ -115,7 +115,7 @@ The key hints in the footer are clickable, in the terminal and in the browser: a
 
 ## TUI Demo (synth-tui)
 
-![synth-tui screenshot](docs/screenshot.png)
+![synth-tui screenshot](https://raw.githubusercontent.com/sunsided/synthie/main/docs/screenshot.png)
 
 ### Build and Run
 
@@ -210,7 +210,7 @@ The browser builds are always release builds: debug-built DSP is too slow for re
 
 ### npm package
 
-`crates/synthie-wasm` wraps the engine for JavaScript; see its [package README](crates/synthie-wasm/npm/README.md) for usage. `task build:npm` (needs [wasm-pack](https://rustwasm.github.io/wasm-pack/)) builds it into `target/npm`, with one build for browsers and one for Node.js behind conditional exports. Pushing a version tag (`v1.2.3`, or `v1.2.3-rc.1` for a prerelease) runs the `Release` workflow: CI, a GitHub release with the package attached, and publishing to npmjs.com (trusted publishing) and GitHub Packages. The tag must match the workspace version in `Cargo.toml`.
+`crates/synthie-wasm` wraps the engine for JavaScript; see its [package README](https://github.com/sunsided/synthie/blob/main/crates/synthie-wasm/npm/README.md) for usage. `task build:npm` (needs [wasm-pack](https://rustwasm.github.io/wasm-pack/)) builds it into `target/npm`, with one build for browsers and one for Node.js behind conditional exports. Pushing a version tag (`v1.2.3`, or `v1.2.3-rc.1` for a prerelease) runs the `Release` workflow: CI, a GitHub release with the package attached, and publishing to npmjs.com (trusted publishing) and GitHub Packages. The tag must match the workspace version in `Cargo.toml`.
 
 ### Pre-commit hooks
 
