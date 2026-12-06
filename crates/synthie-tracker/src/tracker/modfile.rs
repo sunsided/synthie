@@ -30,17 +30,20 @@ const SAMPLES: usize = 31;
 const DRUM_PITCH_SHARE: f32 = 0.9;
 /// Fewest notes a sample needs before its pitch spread says anything.
 const DRUM_MIN_HITS: usize = 4;
-/// Zero-crossing rates (sign changes per sample byte) separating a kick (a
-/// low thump), a snare and a hi-hat (noise); measured on real modules.
+/// Highest zero-crossing rate (sign changes per sample byte) of a kick, a low
+/// thump; noisier samples are snares or hi-hats. Measured on real modules.
 const KICK_MAX_ZCR: f32 = 0.08;
+/// Highest zero-crossing rate of a snare; noisier samples are hi-hats.
 const SNARE_MAX_ZCR: f32 = 0.45;
-/// Noisy samples longer than these many bytes ring out: open hat, crash.
+/// Noisy samples longer than this many bytes ring out as an open hat.
 const OPEN_HAT_MIN_LEN: usize = 3_000;
+/// Noisy samples longer than this many bytes are crashes.
 const CRASH_MIN_LEN: usize = 8_000;
 /// A track gets a bass preset when its notes average below this MIDI note,
 /// or when its main sample is a slow wave (few zero crossings): MODs often
 /// play deep samples at high note values, so the notes alone miss them.
 const BASS_MAX_NOTE: f32 = 55.0;
+/// Highest zero-crossing rate of a main sample that makes a track a bass.
 const BASS_MAX_ZCR: f32 = 0.03;
 /// A track holding a looped sample this many rows per note gets a pad.
 const PAD_MIN_ROWS_PER_NOTE: f32 = 4.0;
@@ -58,7 +61,12 @@ pub enum ModError {
     /// Not a 4-channel `ProTracker` module; holds the signature found.
     Signature([u8; 4]),
     /// The start position is past the song's order list.
-    StartPastEnd { start: usize, len: usize },
+    StartPastEnd {
+        /// The requested start position (order index).
+        start: usize,
+        /// The song length in order entries.
+        len: usize,
+    },
 }
 
 impl core::fmt::Display for ModError {
@@ -95,16 +103,40 @@ impl std::error::Error for ModError {}
 ///
 /// Fails on anything but a well-formed 4-channel module; see [`ModError`].
 pub fn import(bytes: &[u8], start: usize) -> Result<(String, Song), ModError> {
+    let (song_len, patterns) = validate(bytes, start)?;
+    let order = &bytes[952..952 + song_len];
+
+    let title = String::from_utf8_lossy(&bytes[..20])
+        .trim_end_matches(['\0', ' '])
+        .to_owned();
+    let samples = samples(bytes, patterns);
+    let drums = drum_samples(bytes, order, &samples);
+
+    let mut importer = Importer::new(&drums);
+    importer.play(bytes, order, start);
+    Ok((title, importer.finish(&samples)))
+}
+
+/// Check the header and return the song length (played order entries,
+/// 1..=128) and the number of stored patterns.
+///
+/// # Errors
+///
+/// [`ModError::Truncated`] when the header or the patterns do not fit,
+/// [`ModError::Signature`] for an unknown format tag, and
+/// [`ModError::StartPastEnd`] when `start` is not below the song length.
+fn validate(bytes: &[u8], start: usize) -> Result<(usize, usize), ModError> {
     if bytes.len() < HEADER_LEN {
         return Err(ModError::Truncated);
     }
+
     let sig: [u8; 4] = bytes[1080..1084].try_into().expect("4-byte slice");
     if !MAGICS.contains(&&sig) {
         return Err(ModError::Signature(sig));
     }
+
     let song_len = usize::from(bytes[950]).clamp(1, 128);
-    let order = &bytes[952..1080];
-    let patterns = pattern_count(bytes, order, song_len).ok_or(ModError::Truncated)?;
+    let patterns = pattern_count(bytes, &bytes[952..1080], song_len).ok_or(ModError::Truncated)?;
     if start >= song_len {
         return Err(ModError::StartPastEnd {
             start,
@@ -112,89 +144,141 @@ pub fn import(bytes: &[u8], start: usize) -> Result<(String, Song), ModError> {
         });
     }
 
-    let title = String::from_utf8_lossy(&bytes[..20])
-        .trim_end_matches(['\0', ' '])
-        .to_owned();
-    let samples = samples(bytes, patterns);
-    let drums = drum_samples(bytes, &order[..song_len], &samples);
-    let mut song = Song::default();
-    let (mut speed, mut bpm) = (None, None);
-    let (mut pos, mut row) = (start, 0);
-    let mut len = 0;
-    // A note without a sample number replays the channel's last sample.
-    let mut current = [0_usize; SYNTH_TRACKS];
-    let mut sounding = [false; SYNTH_TRACKS];
-    let mut usage = [TrackUsage::default(); SYNTH_TRACKS];
+    Ok((song_len, patterns))
+}
 
-    while len < STEPS && pos < song_len {
-        let at = HEADER_LEN + usize::from(order[pos]) * PATTERN_LEN + row * SYNTH_TRACKS * 4;
+/// Row after (`pos`, `row`): a pattern jump (`Bxx`) and / or break (`Dxx`)
+/// seen on the row wins, else the next row, wrapping to the next order entry.
+fn next_row(pos: usize, row: usize, jump: Option<usize>, brk: Option<usize>) -> (usize, usize) {
+    if jump.is_some() || brk.is_some() {
+        (jump.unwrap_or(pos + 1), brk.unwrap_or(0))
+    } else if row + 1 == ROWS {
+        (pos + 1, 0)
+    } else {
+        (pos, row + 1)
+    }
+}
+
+/// Running state while module rows are turned into tracker steps.
+struct Importer<'a> {
+    /// The drum hit each sample number plays, from [`drum_samples`].
+    drums: &'a [Option<DrumHit>; SAMPLES + 1],
+    /// The song being built; its pattern fills up to `len` steps.
+    song: Song,
+    /// Steps imported so far, at most [`STEPS`].
+    len: usize,
+    /// First `Fxx` speed (ticks per row, 1..0x20) seen, if any.
+    speed: Option<u8>,
+    /// First `Fxx` tempo (BPM, 0x20..) seen, if any.
+    bpm: Option<u8>,
+    /// Last sample number per channel: a note without one replays it.
+    current: [usize; SYNTH_TRACKS],
+    /// Whether each channel's melody note is still sounding.
+    sounding: [bool; SYNTH_TRACKS],
+    /// What each synth track plays, to pick its preset at the end.
+    usage: [TrackUsage; SYNTH_TRACKS],
+}
+
+impl<'a> Importer<'a> {
+    /// An empty import using `drums` to route drum samples.
+    fn new(drums: &'a [Option<DrumHit>; SAMPLES + 1]) -> Self {
+        Self {
+            drums,
+            song: Song::default(),
+            len: 0,
+            speed: None,
+            bpm: None,
+            current: [0; SYNTH_TRACKS],
+            sounding: [false; SYNTH_TRACKS],
+            usage: [TrackUsage::default(); SYNTH_TRACKS],
+        }
+    }
+
+    /// Import rows from order entry `start` on, following jumps and breaks,
+    /// until the pattern is full or the song (`order`, played entries only)
+    /// ends.
+    fn play(&mut self, bytes: &[u8], order: &[u8], start: usize) {
+        let (mut pos, mut row) = (start, 0);
+        while self.len < STEPS && pos < order.len() {
+            let at = HEADER_LEN + usize::from(order[pos]) * PATTERN_LEN + row * SYNTH_TRACKS * 4;
+            let (jump, brk) = self.row(&bytes[at..at + SYNTH_TRACKS * 4]);
+            self.len += 1;
+            (pos, row) = next_row(pos, row, jump, brk);
+        }
+    }
+
+    /// Import one row of four cells into step `len`; returns the row's
+    /// pattern jump target and break row, if any (the last channel wins).
+    fn row(&mut self, cells: &[u8]) -> (Option<usize>, Option<usize>) {
         let (mut jump, mut brk) = (None, None);
-        for (track, cell) in bytes[at..at + SYNTH_TRACKS * 4]
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .enumerate()
-        {
+        for (track, cell) in cells.as_chunks::<4>().0.iter().enumerate() {
             let (period, sample, effect, param) = decode(*cell);
             if sample != 0 {
-                current[track] = sample;
+                self.current[track] = sample;
             }
-            let step = &mut song.pattern.synth[track][len];
-            match (period, effect, param) {
-                (0, 0xC, 0) => *step = Step::Off,
-                (0, ..) => {}
-                (p, ..) => {
-                    if let Some(hit) = drums[current[track]] {
-                        song.pattern.drums[len].set(hit, true);
-                        // A new sample on the channel cuts the melody note.
-                        if sounding[track] {
-                            *step = Step::Off;
-                        }
-                    } else {
-                        let note = period_to_midi(p);
-                        *step = Step::Note(note);
-                        usage[track].add(note, current[track]);
-                    }
-                }
-            }
-            sounding[track] = match *step {
-                Step::Note(_) => true,
-                Step::Off => false,
-                Step::Empty => sounding[track],
-            };
+
+            self.note(track, period, effect, param);
             match (effect, param) {
                 (0xB, p) => jump = Some(usize::from(p)),
                 (0xD, p) => {
                     brk = Some((usize::from(p >> 4) * 10 + usize::from(p & 0x0F)).min(ROWS - 1));
                 }
-                (0xF, p @ 1..0x20) => speed = speed.or(Some(p)),
-                (0xF, p @ 0x20..) => bpm = bpm.or(Some(p)),
+                (0xF, p @ 1..0x20) => self.speed = self.speed.or(Some(p)),
+                (0xF, p @ 0x20..) => self.bpm = self.bpm.or(Some(p)),
                 _ => {}
             }
         }
-        len += 1;
-        if jump.is_some() || brk.is_some() {
-            pos = jump.unwrap_or(pos + 1);
-            row = brk.unwrap_or(0);
-        } else {
-            row += 1;
-            if row == ROWS {
-                row = 0;
-                pos += 1;
-            }
-        }
+
+        (jump, brk)
     }
 
-    song.pattern.len = len;
-    for (track, usage) in usage.iter().enumerate() {
-        if let Some(preset) = usage.preset(len, &samples) {
-            song.track_patches[track] = preset_index(preset);
+    /// Write `track`'s cell into step `len`: `C00` without a note is a
+    /// note-off, a drum sample sets a drum hit (cutting the channel's melody
+    /// note), any other note becomes a synth note.
+    fn note(&mut self, track: usize, period: u16, effect: u8, param: u8) {
+        let drum = self.drums[self.current[track]];
+        let step = &mut self.song.pattern.synth[track][self.len];
+        match (period, effect, param) {
+            (0, 0xC, 0) => *step = Step::Off,
+            (0, ..) => {}
+            (p, ..) => {
+                if let Some(hit) = drum {
+                    self.song.pattern.drums[self.len].set(hit, true);
+                    // A new sample on the channel cuts the melody note.
+                    if self.sounding[track] {
+                        *step = Step::Off;
+                    }
+                } else {
+                    let note = period_to_midi(p);
+                    *step = Step::Note(note);
+                    self.usage[track].add(note, self.current[track]);
+                }
+            }
         }
+
+        self.sounding[track] = match *step {
+            Step::Note(_) => true,
+            Step::Off => false,
+            Step::Empty => self.sounding[track],
+        };
     }
-    // Tracker BPM is the row rate / 4; a MOD row lasts speed × 2.5 / bpm s.
-    song.bpm =
-        (6.0 * f32::from(bpm.unwrap_or(125)) / f32::from(speed.unwrap_or(6))).clamp(30.0, 300.0);
-    Ok((title, song))
+
+    /// The finished song: pattern length, a preset per synth track that
+    /// played notes, and the tempo.
+    fn finish(mut self, samples: &[Sample]) -> Song {
+        self.song.pattern.len = self.len;
+        for (track, usage) in self.usage.iter().enumerate() {
+            if let Some(preset) = usage.preset(self.len, samples) {
+                self.song.track_patches[track] = preset_index(preset);
+            }
+        }
+
+        // Tracker BPM is the row rate / 4; a MOD row lasts speed × 2.5 / bpm s.
+        self.song.bpm = (6.0 * f32::from(self.bpm.unwrap_or(125))
+            / f32::from(self.speed.unwrap_or(6)))
+        .clamp(30.0, 300.0);
+        self.song
+    }
 }
 
 /// How many patterns the file stores. `ProTracker` stores every pattern up
@@ -234,7 +318,11 @@ fn decode(cell: [u8; 4]) -> (u16, usize, u8, u8) {
 /// One sample's header and data.
 #[derive(Default)]
 struct Sample<'a> {
+    /// Name from the header, trailing NULs and spaces trimmed; often the
+    /// instrument ("kick", "bass") and used to spot drums.
     name: String,
+    /// Whether the header gives a loop longer than one word, i.e. the sample
+    /// sustains.
     looped: bool,
     /// The sample's bytes; shorter than its header says (or empty) when the
     /// file is cut off, which is common and harmless for note import.
@@ -244,7 +332,10 @@ struct Sample<'a> {
 impl Sample<'_> {
     /// Sign changes per byte of the (signed 8-bit) sample: low for a deep
     /// thump, high for noise.
-    #[allow(clippy::cast_precision_loss)] // sample lengths are far below 2^24
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "sample lengths are far below 2^24"
+    )]
     fn zero_crossing_rate(&self) -> f32 {
         let crossings = self
             .data
@@ -309,7 +400,7 @@ fn drum_samples(bytes: &[u8], order: &[u8], samples: &[Sample]) -> [Option<DrumH
 
     let mut drums = [None; SAMPLES + 1];
     for (number, sample) in samples.iter().enumerate().skip(1) {
-        #[allow(clippy::cast_precision_loss)] // note counts are small
+        #[expect(clippy::cast_precision_loss, reason = "note counts are small")]
         let fixed_pitch = hits[number] >= DRUM_MIN_HITS
             && top[number] as f32 >= DRUM_PITCH_SHARE * hits[number] as f32;
         drums[number] = drum_by_name(&sample.name).or_else(|| {
@@ -373,13 +464,16 @@ fn drum_by_sound(sample: &Sample) -> DrumHit {
 /// What a synth track plays over the imported rows, to pick its preset.
 #[derive(Clone, Copy, Default)]
 struct TrackUsage {
+    /// Notes the track plays.
     notes: usize,
+    /// Sum of the notes' MIDI numbers, for the average pitch.
     midi_sum: usize,
     /// Notes per sample number.
     by_sample: [usize; SAMPLES + 1],
 }
 
 impl TrackUsage {
+    /// Count one `note` played with sample number `sample` (0..=31).
     fn add(&mut self, note: MidiNote, sample: usize) {
         self.notes += 1;
         self.midi_sum += usize::from(note.0);
@@ -389,7 +483,7 @@ impl TrackUsage {
     /// A bass for low tracks or a deep main sample, a pad for long notes on a
     /// looped (non-chip) sample, else a lead, bright or soft like the track's
     /// main sample. `None` keeps the default for a track without notes.
-    #[allow(clippy::cast_precision_loss)] // note counts are small
+    #[expect(clippy::cast_precision_loss, reason = "note counts are small")]
     fn preset(&self, rows: usize, samples: &[Sample]) -> Option<Preset> {
         if self.notes == 0 {
             return None;
@@ -428,7 +522,11 @@ fn preset_index(preset: Preset) -> usize {
 /// MIDI note of an Amiga period, with `ProTracker`'s C-2 (428) at 60.
 fn period_to_midi(period: u16) -> MidiNote {
     let semis = (12.0 * (PERIOD_C2 / f32::from(period)).log2()).round();
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // clamped to 0..=127
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "clamped to 0..=127"
+    )]
     MidiNote((60.0 + semis).clamp(0.0, 127.0) as u8)
 }
 

@@ -28,15 +28,23 @@ use crate::tracker::player::Player;
 #[cfg(feature = "mod-import")]
 use crate::tracker::{Song, modfile};
 
+/// Run the tracker in the terminal: start audio, import a MOD given on the
+/// command line, then run the UI loop until the user quits, restoring the
+/// terminal afterwards (also on panic).
+///
+/// # Errors
+///
+/// Fails if audio output cannot be opened, the command-line file cannot be
+/// loaded, or the terminal cannot be set up or drawn to.
 pub fn main() -> Result<()> {
-    // ── Set up panic hook so the terminal is always restored ─────────────────
+    // Set up panic hook so the terminal is always restored.
     let default_panic = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         restore_terminal().ok();
         default_panic(info);
     }));
 
-    // ── Start the audio engine ───────────────────────────────────────────────
+    // Start the audio engine.
     let (player, sequencer) = Player::new();
     let audio_ok = Arc::new(AtomicBool::new(true));
     let audio_ok_cb = Arc::clone(&audio_ok);
@@ -50,13 +58,13 @@ pub fn main() -> Result<()> {
             }
         })?;
 
-    // ── Load a MOD given on the command line, before taking the terminal ─────
+    // Load a MOD given on the command line, before taking the terminal.
     #[cfg(feature = "mod-import")]
     let module = load_mod_args()?;
     #[cfg(not(feature = "mod-import"))]
     reject_file_args()?;
 
-    // ── Set up the ratatui terminal ──────────────────────────────────────────
+    // Set up the ratatui terminal.
     enable_raw_mode()?;
     let mut stdout = std::io::stdout();
     execute!(stdout, EnterAlternateScreen, EnableMouseCapture)?;
@@ -69,7 +77,7 @@ pub fn main() -> Result<()> {
     let backend = CrosstermBackend::new(stdout);
     let mut terminal = Terminal::new(backend)?;
 
-    // ── Build application state ───────────────────────────────────────────────
+    // Build application state.
     let mut state = TrackerState::new(event_tx, player, audio_ok);
     #[cfg(feature = "mod-import")]
     if let Some((title, song, reference)) = module {
@@ -84,10 +92,10 @@ pub fn main() -> Result<()> {
     }
     let mut scope = ScopeBuf::new(scope_rx, SCOPE_CAPACITY);
 
-    // ── Main event loop ───────────────────────────────────────────────────────
+    // Main event loop.
     let result = run(&mut terminal, &mut state, &mut scope);
 
-    // ── Tear down terminal ────────────────────────────────────────────────────
+    // Tear down terminal.
     restore_terminal()?;
 
     // Propagate any error from the event loop.

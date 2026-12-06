@@ -15,8 +15,10 @@ use core::f32::consts::PI;
 /// Pre-drive soft-clipping of the input is also supported (maps to the SID
 /// "drive" character control).
 pub struct SvFilter {
-    ic1eq: f32, // first integrator state
-    ic2eq: f32, // second integrator state
+    /// First integrator state (band-pass memory), saturated by `tanh` each sample.
+    ic1eq: f32,
+    /// Second integrator state (low-pass memory).
+    ic2eq: f32,
 }
 
 impl Default for SvFilter {
@@ -169,20 +171,23 @@ fn fast_tanh(x: f32) -> f32 {
 mod tests {
     use super::*;
 
-    #[allow(clippy::cast_precision_loss)] // small sample count; precision loss negligible
+    /// Root-mean-square level of `samples`; `NaN` for an empty slice.
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "test buffers hold a few thousand samples, exact in f32"
+    )]
     fn rms(samples: &[f32]) -> f32 {
         let sum_sq: f32 = samples.iter().map(|&s| s * s).sum();
         (sum_sq / samples.len() as f32).sqrt()
     }
 
     #[test]
-    #[allow(clippy::cast_precision_loss)] // test signal generation; index fits well within f32
     fn lp_attenuates_high_freq() {
         // 1 kHz tone, LP at 200 Hz → should be significantly attenuated
         let mut filt = SvFilter::default();
         let sr = 44100.0_f32;
-        let tone: Vec<f32> = (0..4096)
-            .map(|i| crate::math::sinf(2.0 * core::f32::consts::PI * 1000.0 * i as f32 / sr))
+        let tone: Vec<f32> = (0..4096_u16)
+            .map(|i| crate::math::sinf(2.0 * core::f32::consts::PI * 1000.0 * f32::from(i) / sr))
             .collect();
         let filtered: Vec<f32> = tone
             .iter()
@@ -193,13 +198,12 @@ mod tests {
     }
 
     #[test]
-    #[allow(clippy::cast_precision_loss)] // test signal generation; index fits well within f32
     fn hp_attenuates_low_freq() {
         // 50 Hz tone, HP at 500 Hz → should be significantly attenuated
         let mut filt = SvFilter::default();
         let sr = 44100.0_f32;
-        let tone: Vec<f32> = (0..8192)
-            .map(|i| crate::math::sinf(2.0 * core::f32::consts::PI * 50.0 * i as f32 / sr))
+        let tone: Vec<f32> = (0..8192_u16)
+            .map(|i| crate::math::sinf(2.0 * core::f32::consts::PI * 50.0 * f32::from(i) / sr))
             .collect();
         let filtered: Vec<f32> = tone
             .iter()

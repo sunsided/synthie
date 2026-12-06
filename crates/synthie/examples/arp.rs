@@ -18,27 +18,38 @@ use synthie::audio::engine::setup_audio;
 use synthie::params::{ArpMode, ArpParams, AudioEvent, ChannelNo, DrumHit, MidiNote};
 use synthie::presets::sid::Preset;
 
+/// Tempo in beats per minute.
 const BPM: f32 = 140.0;
 /// 16th-note step rate (4 steps per beat).
 const ARP_RATE: f32 = BPM * 4.0 / 60.0;
+/// Fraction of each arp step the note is held (0.0–1.0).
 const ARP_GATE: f32 = 0.75;
 /// Two 4-beat bars per section.
 const PHRASE_BEATS: f32 = 8.0;
 
+/// Channel driven by the arpeggiator.
 const CH_ARP: ChannelNo = ChannelNo(0);
+/// Channel that holds the bass root under each section.
 const CH_BASS: ChannelNo = ChannelNo(1);
 
+/// Converts `n` beats at [`BPM`] into wall-clock time.
 fn beats(n: f32) -> Duration {
     Duration::from_secs_f32(n * 60.0 / BPM)
 }
 
+/// One two-bar phrase: an arp mode playing a four-note chord over a bass root.
 struct Section {
+    /// Mode and chord, printed when the section starts.
     label: &'static str,
+    /// Order in which the arpeggiator walks [`Section::notes`].
     mode: ArpMode,
+    /// Chord tones handed to the arpeggiator, lowest first.
     notes: [MidiNote; 4],
+    /// Bass note held for the whole section.
     bass: MidiNote,
 }
 
+/// The four sections in play order, one per [`ArpMode`].
 static SECTIONS: &[Section] = &[
     Section {
         label: "Up     — Am7 (A3 C4 E4 G4)",

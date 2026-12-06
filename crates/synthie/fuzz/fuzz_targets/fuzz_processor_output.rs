@@ -36,9 +36,8 @@ use synthie::presets::sid::default_patches;
 
 const DRUMS: [DrumHit; 9] = DrumHit::ALL;
 
-#[allow(clippy::cast_possible_truncation)] // NUM_CHANNELS is tiny
 fn channel(byte: u8) -> ChannelNo {
-    ChannelNo(byte % NUM_CHANNELS as u8)
+    ChannelNo(byte % u8::try_from(NUM_CHANNELS).expect("NUM_CHANNELS fits in a u8"))
 }
 
 fuzz_target!(|data: &[u8]| {

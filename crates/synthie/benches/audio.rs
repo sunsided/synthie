@@ -24,6 +24,7 @@ use synthie::presets::sid::default_patches;
 use synthie::render::render_note;
 use synthie::sfx::{self, SfxKind};
 
+/// Output sample rate in Hz for every benchmark.
 const SAMPLE_RATE: f32 = 48_000.0;
 /// Frames per block in the fixed-size groups.
 const BLOCK: usize = 512;
@@ -32,6 +33,7 @@ const OUT: usize = 2;
 /// A held chord per channel: four voices, the polyphony.
 const CHORD: [u8; 4] = [48, 55, 60, 64];
 
+/// The processor under test: four voices per channel.
 type Synth = SynthProcessor<4>;
 /// Puts a fresh [`synth`] into a scenario's state.
 type Setup = fn(&mut Synth);
@@ -78,6 +80,7 @@ fn wet(synth: &mut Synth) {
     synth.process_block(&events, &mut [0.0; OUT], OUT);
 }
 
+/// Reports throughput as `n` output frames per iteration.
 fn frames(n: usize) -> Throughput {
     Throughput::Elements(n as u64)
 }
@@ -159,6 +162,7 @@ fn preset(c: &mut Criterion) {
 /// A song on 16ths at 140 BPM: notes on every channel, drums and a filter
 /// sweep each step, so blocks get split at the sequencer's ticks.
 struct Song {
+    /// Current sixteenth; wraps at 256 and seeds the notes and drum choice.
     step: u8,
 }
 
@@ -179,12 +183,17 @@ impl Sequencer for Song {
             Param::FilterCutoff,
             200.0 + f32::from(self.step) * 40.0,
         ));
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "a sixteenth at 140 BPM is a few thousand frames, positive and well inside usize"
+        )]
         let sixteenth = (sample_rate * 60.0 / (140.0 * 4.0)) as usize;
         sixteenth
     }
 }
 
+/// One block of a [`SequencedProcessor`] driving the busy [`Song`].
 fn sequenced(c: &mut Criterion) {
     let mut group = c.benchmark_group("sequenced");
     group.throughput(frames(BLOCK));
@@ -204,7 +213,11 @@ fn offline(c: &mut Criterion) {
     group.sample_size(20);
     for kind in [SfxKind::Laser, SfxKind::Explosion, SfxKind::PowerUp] {
         let params = sfx::generate(kind, 7);
-        #[allow(clippy::cast_sign_loss, clippy::cast_possible_truncation)]
+        #[expect(
+            clippy::cast_sign_loss,
+            clippy::cast_possible_truncation,
+            reason = "SAMPLE_RATE is the whole positive number 48 000"
+        )]
         let rate = SAMPLE_RATE as u32;
         let len = render_note(&params, MidiNote(60), 0.3, rate, 5.0).len();
         group.throughput(frames(len));

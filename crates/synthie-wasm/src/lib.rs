@@ -7,6 +7,8 @@
 //! friends apply at the start of the next `render` call, or, given a frame
 //! position, at exactly that frame of the synth's render timeline.
 
+#![forbid(unsafe_code)]
+
 use std::collections::VecDeque;
 
 use serde_json::{Value, json};
@@ -61,38 +63,66 @@ extern "C" {
 
 /// An event waiting for its frame.
 struct Scheduled {
+    /// Frame on the synth's timeline at which the event applies.
     frame: u64,
+    /// The event to hand to the processor at `frame`.
     event: AudioEvent,
 }
 
-/// A synthesized drum hit.
-#[wasm_bindgen]
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Drum {
-    Kick = "kick",
-    Snare = "snare",
-    HiHatClosed = "hihat-closed",
-    HiHatOpen = "hihat-open",
-    Crash = "crash",
-    TomLow = "tom-low",
-    TomMid = "tom-mid",
-    TomHigh = "tom-high",
-    Clap = "clap",
+pub use drum::Drum;
+
+/// Home of [`Drum`], kept apart so the lint expectation below covers only
+/// the code `#[wasm_bindgen]` generates for it.
+#[expect(
+    missing_docs,
+    reason = "#[wasm_bindgen] string enums generate an undocumented hidden `__Invalid` variant and `from_js_value` function"
+)]
+mod drum {
+    use wasm_bindgen::prelude::wasm_bindgen;
+
+    /// A synthesized drum hit.
+    #[wasm_bindgen]
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub enum Drum {
+        /// Kick drum: a sine thump sweeping down in pitch.
+        Kick = "kick",
+        /// Snare: a short noise rattle over a ~190 Hz tone body.
+        Snare = "snare",
+        /// Closed hi-hat: a short, bright hit; chokes a ringing open hi-hat.
+        HiHatClosed = "hihat-closed",
+        /// Open hi-hat: a longer, ringing hit; chokes a sounding closed hi-hat.
+        HiHatOpen = "hihat-open",
+        /// Crash cymbal: long (about 2 s) and washy.
+        Crash = "crash",
+        /// Low tom. The toms share one voice, so a tom hit cuts off the previous
+        /// one.
+        TomLow = "tom-low",
+        /// Mid tom.
+        TomMid = "tom-mid",
+        /// High tom.
+        TomHigh = "tom-high",
+        /// Hand clap: a few rapid band-passed noise bursts.
+        Clap = "clap",
+    }
 }
 
 /// A four-channel synthesizer with the built-in SID-style preset bank and a
 /// drum voice.
 #[wasm_bindgen]
 pub struct Synth {
+    /// The engine: four synth channels, the drum voice and the shared FX.
     processor: SynthProcessor<NUM_CHANNELS>,
     /// Pending events, ordered by frame, then by the order they were added.
     queue: VecDeque<Scheduled>,
     /// Scratch buffer for the events due in one render segment.
     due: Vec<AudioEvent>,
+    /// The built-in preset bank, indexed by `loadPreset`.
     presets: Vec<Patch>,
+    /// Output sample rate in Hz, as given to the constructor.
     sample_rate: f32,
     /// Frames rendered so far: the synth's own timeline.
     frame: u64,
+    /// Peak level at or below which output counts as silent (linear, `>= 0`).
     silence_threshold: f32,
     /// Frames the output has been silent and the synth idle, in a row.
     silent_frames: u64,
@@ -134,7 +164,10 @@ impl Synth {
     #[wasm_bindgen(getter)]
     #[must_use]
     pub fn channels(&self) -> u8 {
-        #[allow(clippy::cast_possible_truncation)] // NUM_CHANNELS is a small constant
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "NUM_CHANNELS is a small constant"
+        )]
         {
             NUM_CHANNELS as u8
         }
@@ -184,7 +217,10 @@ impl Synth {
     /// timeline: the frame at which the event takes effect.
     #[wasm_bindgen(getter, js_name = currentFrame)]
     #[must_use]
-    #[allow(clippy::cast_precision_loss)] // exact below 2^53 frames (6000 years at 48 kHz)
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "exact below 2^53 frames (6000 years at 48 kHz)"
+    )]
     pub fn current_frame(&self) -> f64 {
         self.frame as f64
     }
@@ -323,7 +359,7 @@ impl Synth {
     /// `render` call: a call that is not silent throughout resets it to 0.
     #[wasm_bindgen(getter, js_name = silentFrames)]
     #[must_use]
-    #[allow(clippy::cast_precision_loss)] // exact below 2^53 frames
+    #[expect(clippy::cast_precision_loss, reason = "exact below 2^53 frames")]
     pub fn silent_frames(&self) -> f64 {
         self.silent_frames as f64
     }
@@ -510,6 +546,8 @@ impl Synth {
 }
 
 impl Synth {
+    /// Parameters of built-in preset `index`; fails if there is no such
+    /// preset.
     fn preset(&self, index: usize) -> Result<&SynthParams, JsError> {
         self.presets
             .get(index)
@@ -517,6 +555,8 @@ impl Synth {
             .ok_or_else(|| JsError::new(&format!("no preset {index}")))
     }
 
+    /// Parse patch JSON and schedule loading it; fails on invalid JSON or
+    /// arguments (see [`Self::load`]).
     fn load_json(
         &mut self,
         json: &str,
@@ -527,6 +567,9 @@ impl Synth {
         self.load(params, channel, at)
     }
 
+    /// Schedule loading `params` on `channel` (default 0) at frame `at`
+    /// (default: the next render); fails on an invalid channel or frame or a
+    /// full queue.
     fn load(
         &mut self,
         params: SynthParams,
@@ -537,6 +580,8 @@ impl Synth {
         self.schedule(event, at)
     }
 
+    /// Queue `event` at frame `at` (default: the next render); fails on an
+    /// invalid frame or a full queue.
     fn schedule(&mut self, event: AudioEvent, at: Option<f64>) -> Result<(), JsError> {
         let frame = at.map(frame_position).transpose()?;
         self.enqueue(event, frame).map_err(JsError::new)
@@ -585,6 +630,9 @@ impl Synth {
         }
     }
 
+    /// Render mono frames until the output has stayed silent and the synth
+    /// idle for `hold_frames`, or `max_frames` are rendered; the trailing
+    /// silence is trimmed off the result.
     fn render_until_silent_frames(&mut self, max_frames: usize, hold_frames: usize) -> Vec<f32> {
         let mut out = Vec::new();
         let mut block = [0.0_f32; SILENCE_BLOCK];
@@ -605,13 +653,19 @@ impl Synth {
         out
     }
 
+    /// `seconds` as a whole number of frames at the synth's sample rate;
+    /// fails, naming the JS argument `name`, unless it is finite and `>= 0`.
     fn seconds_to_frames(&self, seconds: f64, name: &str) -> Result<usize, JsError> {
         if !(seconds.is_finite() && seconds >= 0.0) {
             return Err(JsError::new(&format!(
                 "{name} must be a finite number >= 0"
             )));
         }
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // checked above
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "checked above"
+        )]
         Ok((seconds * f64::from(self.sample_rate)).round() as usize)
     }
 }
@@ -627,9 +681,13 @@ fn to_js<T: serde::Serialize + ?Sized>(value: &T) -> Result<JsValue, JsError> {
 
 /// A `setParam` value, as it arrived from JS.
 enum ParamValue {
+    /// A JS number: a float value, or a choice's index.
     Number(f64),
+    /// A JS boolean, for toggles.
     Bool(bool),
+    /// A JS string: a choice's name.
     Text(String),
+    /// Anything else (`null`, objects, …); always rejected.
     Other,
 }
 
@@ -647,7 +705,10 @@ fn set_param_event(
     }
     let value = match (param.kind(), value) {
         (_, ParamValue::Number(n)) if n.is_finite() => {
-            #[allow(clippy::cast_possible_truncation)] // clamped into f32 range first
+            #[expect(
+                clippy::cast_possible_truncation,
+                reason = "clamped into f32 range first"
+            )]
             let n = n.clamp(f64::from(f32::MIN), f64::from(f32::MAX)) as f32;
             n
         }
@@ -663,7 +724,7 @@ fn set_param_event(
                 .iter()
                 .position(|n| n == name)
                 .ok_or_else(|| format!("{path} must be one of {}", quoted(names)))?;
-            #[allow(clippy::cast_precision_loss)] // a handful of choices
+            #[expect(clippy::cast_precision_loss, reason = "a handful of choices")]
             let idx = idx as f32;
             idx
         }
@@ -678,6 +739,7 @@ fn set_param_event(
     Ok(AudioEvent::SetParam(channel, param, value))
 }
 
+/// `names` quoted and comma-separated, for error messages: `"a", "b"`.
 fn quoted(names: &[&str]) -> String {
     names
         .iter()
@@ -701,7 +763,11 @@ fn num(value: f32) -> Value {
 fn json_value(param: Param, value: f32) -> Value {
     match param.kind() {
         ParamKind::Float { .. } => num(value),
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "choice values are small non-negative indices"
+        )]
         ParamKind::Choice(names) => json!(names[value as usize]),
         ParamKind::Toggle => json!(value >= 0.5),
     }
@@ -739,10 +805,15 @@ fn frame_position(at: f64) -> Result<u64, JsError> {
     if !(at.is_finite() && (0.0..9_007_199_254_740_992.0).contains(&at)) {
         return Err(JsError::new("at must be a frame position >= 0"));
     }
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // checked above
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "checked above"
+    )]
     Ok(at.round() as u64)
 }
 
+/// A MIDI note number from JS; fails unless it is 0..=127.
 // Numbers arrive as u32: wasm-bindgen would silently wrap a JS number into a
 // u8 (300 → 44), hiding out-of-range input.
 fn midi_note(note: u32) -> Result<MidiNote, JsError> {
@@ -753,6 +824,8 @@ fn midi_note(note: u32) -> Result<MidiNote, JsError> {
         .ok_or_else(|| JsError::new("note must be a MIDI note number 0..=127"))
 }
 
+/// A synth channel from JS (default 0); fails unless it is below
+/// [`NUM_CHANNELS`].
 fn channel_no(channel: Option<u32>) -> Result<ChannelNo, JsError> {
     u8::try_from(channel.unwrap_or(0))
         .ok()
@@ -808,7 +881,11 @@ mod tests {
 
     /// Dominant pitch of `window` as the nearest MIDI note, by autocorrelation.
     fn pitch(window: &[f32], sample_rate: f32) -> u8 {
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "lags of 1 to 10 ms at audio rates are small positive counts"
+        )]
         let lags = (sample_rate / 1000.0) as usize..(sample_rate / 100.0) as usize;
         let lag = lags
             .max_by(|&a, &b| {
@@ -818,9 +895,13 @@ mod tests {
                 corr(a).total_cmp(&corr(b))
             })
             .unwrap();
-        #[allow(clippy::cast_precision_loss)]
+        #[expect(clippy::cast_precision_loss, reason = "lags are far below 2^24")]
         let hz = sample_rate / lag as f32;
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "test tones map to MIDI notes in 0..=127"
+        )]
         {
             (69.0 + 12.0 * (hz / 440.0).log2()).round() as u8
         }
@@ -1135,7 +1216,10 @@ mod tests {
 
     // --- Patch parameters ---------------------------------------------------
 
-    #[allow(clippy::needless_pass_by_value)] // call sites read better with owned values
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "call sites read better with owned values"
+    )]
     fn event(channel: u8, path: &str, value: ParamValue) -> Result<AudioEvent, String> {
         set_param_event(ChannelNo(channel), path, &value)
     }
@@ -1263,6 +1347,39 @@ mod tests {
 
     // --- TypeScript declarations --------------------------------------------
 
+    /// Append `param`'s documented `SynthParams` field (range or choices,
+    /// default, shared-FX note) to `ts`.
+    fn write_param_field(ts: &mut String, param: Param) {
+        use std::fmt::Write;
+
+        let field = param.path().split_once('.').unwrap().1;
+        let default = json_value(param, param.default_value());
+        let (doc, ty) = match param.kind() {
+            ParamKind::Float { min, max } => (format!("{min} to {max}"), "number".to_string()),
+            ParamKind::Choice(names) => (
+                "Choice".to_string(),
+                names
+                    .iter()
+                    .map(|n| format!("\"{n}\""))
+                    .collect::<Vec<_>>()
+                    .join(" | "),
+            ),
+            ParamKind::Toggle => ("On or off".to_string(), "boolean".to_string()),
+        };
+        let shared = if param.is_shared() {
+            " Shared FX: only channel 0's value is used."
+        } else {
+            ""
+        };
+        writeln!(
+            ts,
+            "    /** `{}`: {doc}. Default {default}.{shared} */",
+            param.path()
+        )
+        .unwrap();
+        writeln!(ts, "    {field}: {ty};").unwrap();
+    }
+
     /// TypeScript for `SynthParams`, `ParamPath` and `ParamInfo`, derived from
     /// the parameter registry so the types cannot drift from the engine.
     fn typescript_declarations() -> String {
@@ -1287,34 +1404,7 @@ mod tests {
         for (section, params) in &sections {
             writeln!(ts, "  {section}: {{").unwrap();
             for &param in params {
-                let field = param.path().split_once('.').unwrap().1;
-                let default = json_value(param, param.default_value());
-                let (doc, ty) = match param.kind() {
-                    ParamKind::Float { min, max } => {
-                        (format!("{min} to {max}"), "number".to_string())
-                    }
-                    ParamKind::Choice(names) => (
-                        "Choice".to_string(),
-                        names
-                            .iter()
-                            .map(|n| format!("\"{n}\""))
-                            .collect::<Vec<_>>()
-                            .join(" | "),
-                    ),
-                    ParamKind::Toggle => ("On or off".to_string(), "boolean".to_string()),
-                };
-                let shared = if param.is_shared() {
-                    " Shared FX: only channel 0's value is used."
-                } else {
-                    ""
-                };
-                writeln!(
-                    ts,
-                    "    /** `{}`: {doc}. Default {default}.{shared} */",
-                    param.path()
-                )
-                .unwrap();
-                writeln!(ts, "    {field}: {ty};").unwrap();
+                write_param_field(&mut ts, param);
             }
             if *section == "arp" {
                 ts.push_str("    /** Held notes (runtime state, MIDI numbers); only the first `count` are used. */\n");

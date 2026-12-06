@@ -18,4 +18,4 @@ Used by `synth-tui`, `synthie-tracker` and
 
 ## License
 
-EUPL-1.2.
+Licensed under the [European Union Public Licence v1.2](https://github.com/sunsided/synthie/blob/main/LICENSE-EUPL-1.2) (`EUPL-1.2`).

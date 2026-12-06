@@ -12,6 +12,8 @@ use synthie::param::Param;
 use synthie::params::{AudioEvent, ChannelNo, DrumHit, MidiNote};
 use synthie::presets::sid::default_patches;
 
+/// Global allocator that forwards to [`System`] and counts allocations and
+/// frees on the current thread while [`count`] is running.
 struct Counting;
 
 thread_local! {
@@ -20,6 +22,9 @@ thread_local! {
     static COUNTS: Cell<Option<(usize, usize)>> = const { Cell::new(None) };
 }
 
+/// Add `alloc` allocations and `free` frees to this thread's counts, if
+/// counting is on. Silently does nothing while the thread-local is being
+/// torn down.
 fn bump(alloc: usize, free: usize) {
     let _ = COUNTS.try_with(|c| {
         if let Some((a, f)) = c.get() {
@@ -28,22 +33,38 @@ fn bump(alloc: usize, free: usize) {
     });
 }
 
-// SAFETY: forwards to the system allocator unchanged; only counts.
+#[expect(
+    unsafe_code,
+    reason = "a global allocator is the only way to observe allocations on the audio path"
+)]
+// SAFETY: every method forwards to the system allocator with the caller's
+// arguments unchanged, so `System` upholds the `GlobalAlloc` contract; the
+// counting never allocates (a `Cell` in a `const`-initialized thread-local).
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         bump(1, 0);
+
+        // SAFETY: the caller upholds `GlobalAlloc::alloc`'s contract for `layout`.
         unsafe { System.alloc(layout) }
     }
+
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
         bump(0, 1);
+
+        // SAFETY: `ptr` was allocated by this allocator, i.e. by `System`, with `layout`.
         unsafe { System.dealloc(ptr, layout) }
     }
+
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, size: usize) -> *mut u8 {
         bump(1, 1);
+
+        // SAFETY: `ptr` came from `System` with `layout`, and the caller upholds
+        // `GlobalAlloc::realloc`'s contract for `size`.
         unsafe { System.realloc(ptr, layout, size) }
     }
 }
 
+/// Counts every allocation of the test binary; see [`Counting`].
 #[global_allocator]
 static ALLOC: Counting = Counting;
 
@@ -92,7 +113,11 @@ impl Sequencer for Busy {
         if self.step.is_multiple_of(64) {
             out.push(AudioEvent::Panic);
         }
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "a sixteenth at 140 BPM is a few thousand frames, positive and well inside usize"
+        )]
         let sixteenth = (sample_rate * 60.0 / (140.0 * 4.0)) as usize;
         sixteenth
     }

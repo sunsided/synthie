@@ -185,7 +185,6 @@ fn assert_float_fields_finite(p: &SynthParams) {
 /// Uses field-by-field comparison via `==` (which is `PartialEq` for the
 /// enum discriminants and bit-exact `==` for `f32`).  Since we checked for
 /// NaN above, bit-exact float comparison is safe here.
-#[allow(clippy::float_cmp)] // bit-exact comparison is intentional for round-trip check
 fn assert_params_equal(a: &SynthParams, b: &SynthParams) {
     assert_eq!(
         a.osc.waveform, b.osc.waveform,
@@ -296,5 +295,6 @@ fn assert_params_equal(a: &SynthParams, b: &SynthParams) {
     assert_eq!(
         a.global.glide_time, b.global.glide_time,
         "global.glide_time diverged after round-trip"
-    );    assert_eq!(a.sfx, b.sfx, "sfx diverged after round-trip");
+    );
+    assert_eq!(a.sfx, b.sfx, "sfx diverged after round-trip");
 }

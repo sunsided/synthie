@@ -16,18 +16,25 @@ use synthie::params::{
     OscParams, RingModMode, SynthParams, Waveform,
 };
 
+/// Tempo in beats per minute.
 const BPM: f32 = 108.0;
 
+/// Converts `n` beats at [`BPM`] into wall-clock time.
 fn beats(n: f32) -> Duration {
     Duration::from_secs_f32(n * 60.0 / BPM)
 }
 
+/// A note-on or note-off on the lead channel.
 struct TimedEvent {
+    /// Offset from the start of the phrase.
     at: Duration,
+    /// `true` starts the note, `false` releases it.
     on: bool,
+    /// MIDI note number.
     midi: u8,
 }
 
+/// Note-on at beat `at` and note-off `hold` beats later for MIDI note `midi`.
 fn note(at: f32, hold: f32, midi: u8) -> [TimedEvent; 2] {
     [
         TimedEvent {
@@ -64,13 +71,19 @@ fn build_phrase() -> Vec<TimedEvent> {
     events
 }
 
+/// One OSC1/OSC2 pairing auditioned over the phrase.
 struct OscPhase {
+    /// Short pairing name printed in the left column.
     label: &'static str,
+    /// What to listen for, printed after the label.
     desc: &'static str,
+    /// Waveform of the main oscillator.
     osc1_waveform: Waveform,
+    /// Second oscillator settings layered on OSC1.
     osc2: Osc2Params,
 }
 
+/// Pairings in play order, from a single oscillator to the richest stack.
 static PHASES: &[OscPhase] = &[
     OscPhase {
         label: "saw",
@@ -152,6 +165,7 @@ static PHASES: &[OscPhase] = &[
     },
 ];
 
+/// Plain sawtooth lead with an open filter; each phase swaps in its oscillators.
 fn base_patch() -> SynthParams {
     SynthParams {
         osc: OscParams {

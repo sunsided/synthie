@@ -28,24 +28,24 @@ use synthie::params::{
 };
 use synthie::presets::sid::Preset;
 
+/// Tempo of the whole showcase, in beats per minute.
 const BPM: f32 = 120.0;
 /// Hold slightly under 0.5 beats so consecutive 8th notes don't bleed together.
 const HOLD: f32 = 0.43;
 /// Two bars at 120 BPM.
 const PHRASE_BEATS: f32 = 8.0;
 
+/// Channel that plays the lead; every section reloads its patch.
 const CH_LEAD: ChannelNo = ChannelNo(0);
+/// Channel that holds the C64 bass drone under each phrase.
 const CH_BASS: ChannelNo = ChannelNo(1);
 /// Bass root: A2.
 const BASS: MidiNote = MidiNote(45);
 
+/// Converts a position or length of `n` beats at [`BPM`] into wall-clock time.
 fn beats(n: f32) -> Duration {
     Duration::from_secs_f32(n * 60.0 / BPM)
 }
-
-// ---------------------------------------------------------------------------
-// Melody + percussion
-// ---------------------------------------------------------------------------
 
 /// Am7 ascending-descending: A4 C5 E5 G5 G5 E5 C5 A4, repeated for bar 2.
 static MELODY: &[(f32, u8)] = &[
@@ -155,10 +155,6 @@ fn play_arp_phrase(send: &impl Fn(AudioEvent) -> Result<()>) -> Result<()> {
     Ok(())
 }
 
-// ---------------------------------------------------------------------------
-// Base patch
-// ---------------------------------------------------------------------------
-
 /// Neutral sawtooth lead: open filter, fast attack, no extra modulation.
 fn lead_base() -> SynthParams {
     SynthParams {
@@ -204,41 +200,45 @@ fn lead_base() -> SynthParams {
     }
 }
 
-// ---------------------------------------------------------------------------
-// Section data types
-// ---------------------------------------------------------------------------
-
+/// One OSC2 configuration auditioned in [`osc2_pairing`].
 struct Osc2Phase {
+    /// Short mode name printed in the left column.
     label: &'static str,
+    /// What to listen for, printed after the label.
     desc: &'static str,
+    /// Waveform of the main oscillator.
     osc1: Waveform,
+    /// Second oscillator settings layered on top of OSC1.
     osc2: Osc2Params,
 }
 
-// ---------------------------------------------------------------------------
-// Main
-// ---------------------------------------------------------------------------
+/// Prints a section title plus the column header and rule under it.
+///
+/// `width` is the label column width; `rule` is the length of the dashed line.
+fn section_header(title: &str, column: &str, width: usize, rule: usize) {
+    println!("{title}");
+    println!("     {column:<width$}  description");
+    println!("     {}", "-".repeat(rule));
+}
 
-#[allow(clippy::too_many_lines)]
-fn main() -> Result<()> {
-    let (_stream, event_tx, _scope_rx) = setup_audio()?;
+/// Loads [`lead_base`] changed by `tweak` on the lead channel, prints one
+/// table row and plays a phrase with it.
+fn audition(
+    send: &impl Fn(AudioEvent) -> Result<()>,
+    label: &str,
+    desc: &str,
+    tweak: impl FnOnce(&mut SynthParams),
+) -> Result<()> {
+    let mut p = lead_base();
+    tweak(&mut p);
+    send(AudioEvent::LoadPatchChannel(CH_LEAD, Box::new(p)))?;
+    println!("     {label:<14}  {desc}");
+    play_phrase(send)
+}
 
-    let send = |ev: AudioEvent| event_tx.send(ev).map_err(|e| anyhow!("{e}"));
-
-    event_tx.send(AudioEvent::LoadPatchChannel(
-        CH_BASS,
-        Box::new(Preset::C64Bass.params()),
-    ))?;
-
-    println!("=== Synthie Showcase ===");
-    println!("{BPM} BPM  |  Am7  |  2 bars (4 s) per phase\n");
-
-    // -------------------------------------------------------------------
-    // § 1  OSC waveforms
-    // -------------------------------------------------------------------
-    println!("§ 1  OSC Waveforms");
-    println!("     {:<10}  description", "waveform");
-    println!("     {}", "-".repeat(50));
+/// § 1 OSC waveforms: plays the phrase once per basic OSC1 waveform.
+fn osc_waveforms(send: &impl Fn(AudioEvent) -> Result<()>) -> Result<()> {
+    section_header("§ 1  OSC Waveforms", "waveform", 10, 50);
 
     for (waveform, desc) in [
         (Waveform::Sine, "pure fundamental, no overtones"),
@@ -251,17 +251,15 @@ fn main() -> Result<()> {
         p.osc.waveform = waveform;
         send(AudioEvent::LoadPatchChannel(CH_LEAD, Box::new(p)))?;
         println!("     {:<10}  {}", waveform.name(), desc);
-        play_phrase(&send)?;
+        play_phrase(send)?;
     }
 
-    // -------------------------------------------------------------------
-    // § 2  OSC2 pairing
-    // -------------------------------------------------------------------
-    println!("\n§ 2  OSC2 Pairing");
-    println!("     {:<14}  description", "mode");
-    println!("     {}", "-".repeat(56));
+    Ok(())
+}
 
-    let osc2_phases = [
+/// The OSC2 configurations of § 2: two unison detunes, hard sync, ring mod.
+fn osc2_phases() -> [Osc2Phase; 4] {
+    [
         Osc2Phase {
             label: "unison +7 ct",
             desc: "subtle chorus-like width",
@@ -314,218 +312,215 @@ fn main() -> Result<()> {
                 ring_mod: RingModMode::Analog,
             },
         },
-    ];
+    ]
+}
 
-    for phase in &osc2_phases {
-        let mut p = lead_base();
-        p.osc.waveform = phase.osc1;
-        p.osc2 = phase.osc2.clone();
-        send(AudioEvent::LoadPatchChannel(CH_LEAD, Box::new(p)))?;
-        println!("     {:<14}  {}", phase.label, phase.desc);
-        play_phrase(&send)?;
+/// § 2 OSC2 pairing: unison, hard sync and ring modulation against OSC1.
+fn osc2_pairing(send: &impl Fn(AudioEvent) -> Result<()>) -> Result<()> {
+    section_header("\n§ 2  OSC2 Pairing", "mode", 14, 56);
+
+    for phase in osc2_phases() {
+        audition(send, phase.label, phase.desc, |p| {
+            p.osc.waveform = phase.osc1;
+            p.osc2 = phase.osc2;
+        })?;
     }
 
-    // -------------------------------------------------------------------
-    // § 3  Filter + modulation
-    // -------------------------------------------------------------------
-    println!("\n§ 3  Filter + Modulation");
-    println!("     {:<14}  description", "mod source");
-    println!("     {}", "-".repeat(60));
+    Ok(())
+}
 
-    {
-        // Filter env: fast pluck into a nearly-closed LP filter.
-        let mut p = lead_base();
-        p.filter.cutoff = 350.0;
-        p.filter.resonance = 0.55;
-        p.filter_env = ModEnvParams {
-            attack: 0.004,
-            decay: 0.38,
-            sustain: 0.05,
-            release: 0.2,
-            depth: 1.0,
+/// § 3 Filter + modulation: filter envelope, LFO wah, dual LFO, pitch envelope.
+fn filter_modulation(send: &impl Fn(AudioEvent) -> Result<()>) -> Result<()> {
+    section_header("\n§ 3  Filter + Modulation", "mod source", 14, 60);
+
+    // Fast pluck into a nearly-closed LP filter.
+    audition(
+        send,
+        "filter env",
+        "fast attack, 380 ms decay — SID-style cutoff pluck",
+        |p| {
+            p.filter.cutoff = 350.0;
+            p.filter.resonance = 0.55;
+            p.filter_env = ModEnvParams {
+                attack: 0.004,
+                decay: 0.38,
+                sustain: 0.05,
+                release: 0.2,
+                depth: 1.0,
+            };
+        },
+    )?;
+    audition(
+        send,
+        "lfo→cutoff",
+        "LFO1 sine 4.5 Hz → cutoff — smooth filter wah",
+        |p| {
+            p.filter.cutoff = 400.0;
+            p.filter.resonance = 0.5;
+            p.lfo = LfoParams {
+                lfo_rate: 4.5,
+                lfo_depth: 0.65,
+                lfo_target: LfoTarget::Cutoff,
+                lfo_shape: LfoShape::Sine,
+            };
+        },
+    )?;
+    audition(
+        send,
+        "dual lfo",
+        "LFO1 vibrato + LFO2 S&H → cutoff — dual texture",
+        dual_lfo,
+    )?;
+    audition(
+        send,
+        "pitch env",
+        "short upward pitch swoop on attack — zap feel",
+        |p| {
+            p.pitch_env = ModEnvParams {
+                attack: 0.003,
+                decay: 0.25,
+                sustain: 0.0,
+                release: 0.08,
+                depth: 0.85,
+            };
+        },
+    )
+}
+
+/// Adds LFO1 sine vibrato on pitch plus LFO2 sample-and-hold on cutoff.
+fn dual_lfo(p: &mut SynthParams) {
+    p.lfo = LfoParams {
+        lfo_rate: 5.0,
+        lfo_depth: 0.2,
+        lfo_target: LfoTarget::Pitch,
+        lfo_shape: LfoShape::Sine,
+    };
+    p.lfo2 = LfoParams {
+        lfo_rate: 6.5,
+        lfo_depth: 0.6,
+        lfo_target: LfoTarget::Cutoff,
+        lfo_shape: LfoShape::SampleHold,
+    };
+}
+
+/// § 4 FX chain: slapback delay, feedback delay, chorus, bitcrusher.
+fn fx_chain(send: &impl Fn(AudioEvent) -> Result<()>) -> Result<()> {
+    section_header("\n§ 4  FX Chain", "effect", 14, 60);
+
+    audition(
+        send,
+        "delay",
+        "80 ms slapback, no feedback — chiptune echo",
+        |p| {
+            p.delay = DelayParams {
+                time_ms: 80.0,
+                feedback: 0.0,
+                mix: 0.6,
+            };
+        },
+    )?;
+    audition(
+        send,
+        "delay fb",
+        "375 ms dotted-eighth with feedback — rhythmic tails",
+        |p| {
+            p.delay = DelayParams {
+                time_ms: 375.0,
+                feedback: 0.45,
+                mix: 0.45,
+            };
+        },
+    )?;
+    audition(
+        send,
+        "chorus",
+        "0.5 Hz gentle chorus — shimmer and width",
+        |p| {
+            p.chorus = ChorusParams {
+                rate: 0.5,
+                depth_ms: 3.0,
+                mix: 0.75,
+            };
+        },
+    )?;
+    audition(
+        send,
+        "bitcrusher",
+        "4-bit depth, rate/4 decimation — lo-fi crunch",
+        |p| {
+            p.crusher = CrusherParams {
+                bits: 4.0,
+                rate: 4.0,
+            };
+        },
+    )
+}
+
+/// § 5 Arpeggiator: the Arp Lead preset over Am7 in every arp mode at 16th-note rate.
+#[cfg(feature = "arp")]
+fn arpeggiator(send: &impl Fn(AudioEvent) -> Result<()>) -> Result<()> {
+    section_header(
+        "\n§ 5  Arpeggiator (Am7: A3 C4 E4 G4  |  16th-note rate)",
+        "mode",
+        8,
+        44,
+    );
+
+    let arp_rate = BPM * 4.0 / 60.0; // 16th notes
+    let arp_notes = [MidiNote(57), MidiNote(60), MidiNote(64), MidiNote(67)];
+    let arp_lead = Preset::ArpLead.params();
+
+    for (mode, desc) in [
+        (ArpMode::Up, "ascending, then wrap to root"),
+        (ArpMode::Down, "descending, then wrap to top"),
+        (ArpMode::UpDown, "ping-pong, no endpoint repeat"),
+        (ArpMode::Random, "LFSR pseudo-random sequence"),
+    ] {
+        let mut p = arp_lead.clone();
+        p.arp = ArpParams {
+            enabled: false,
+            rate: arp_rate,
+            gate: 0.75,
+            mode,
+            ..ArpParams::default()
         };
         send(AudioEvent::LoadPatchChannel(CH_LEAD, Box::new(p)))?;
-        println!(
-            "     {:<14}  fast attack, 380 ms decay — SID-style cutoff pluck",
-            "filter env"
-        );
-        play_phrase(&send)?;
+        send(AudioEvent::ArpSetNotes(CH_LEAD, arp_notes, 4))?;
+        send(AudioEvent::ArpEnabled(CH_LEAD, true))?;
+
+        let mode_name = match mode {
+            ArpMode::Up => "Up",
+            ArpMode::Down => "Down",
+            ArpMode::UpDown => "UpDown",
+            ArpMode::Random => "Random",
+        };
+        println!("     {mode_name:<8}  {desc}");
+        play_arp_phrase(send)?;
     }
 
-    {
-        // LFO → cutoff: sine wah.
-        let mut p = lead_base();
-        p.filter.cutoff = 400.0;
-        p.filter.resonance = 0.5;
-        p.lfo = LfoParams {
-            lfo_rate: 4.5,
-            lfo_depth: 0.65,
-            lfo_target: LfoTarget::Cutoff,
-            lfo_shape: LfoShape::Sine,
-        };
-        send(AudioEvent::LoadPatchChannel(CH_LEAD, Box::new(p)))?;
-        println!(
-            "     {:<14}  LFO1 sine 4.5 Hz → cutoff — smooth filter wah",
-            "lfo→cutoff"
-        );
-        play_phrase(&send)?;
-    }
+    send(AudioEvent::ArpEnabled(CH_LEAD, false))
+}
 
-    {
-        // LFO² S&H → cutoff + LFO¹ sine → pitch (dual LFO).
-        let mut p = lead_base();
-        p.lfo = LfoParams {
-            lfo_rate: 5.0,
-            lfo_depth: 0.2,
-            lfo_target: LfoTarget::Pitch,
-            lfo_shape: LfoShape::Sine,
-        };
-        p.lfo2 = LfoParams {
-            lfo_rate: 6.5,
-            lfo_depth: 0.6,
-            lfo_target: LfoTarget::Cutoff,
-            lfo_shape: LfoShape::SampleHold,
-        };
-        send(AudioEvent::LoadPatchChannel(CH_LEAD, Box::new(p)))?;
-        println!(
-            "     {:<14}  LFO1 vibrato + LFO2 S&H → cutoff — dual texture",
-            "dual lfo"
-        );
-        play_phrase(&send)?;
-    }
+/// Opens the audio device, loads the bass and plays every section in order.
+fn main() -> Result<()> {
+    let (_stream, event_tx, _scope_rx) = setup_audio()?;
 
-    {
-        // Pitch env: short upward swoop on attack.
-        let mut p = lead_base();
-        p.pitch_env = ModEnvParams {
-            attack: 0.003,
-            decay: 0.25,
-            sustain: 0.0,
-            release: 0.08,
-            depth: 0.85,
-        };
-        send(AudioEvent::LoadPatchChannel(CH_LEAD, Box::new(p)))?;
-        println!(
-            "     {:<14}  short upward pitch swoop on attack — zap feel",
-            "pitch env"
-        );
-        play_phrase(&send)?;
-    }
+    let send = |ev: AudioEvent| event_tx.send(ev).map_err(|e| anyhow!("{e}"));
 
-    // -------------------------------------------------------------------
-    // § 4  FX chain
-    // -------------------------------------------------------------------
-    println!("\n§ 4  FX Chain");
-    println!("     {:<14}  description", "effect");
-    println!("     {}", "-".repeat(60));
+    event_tx.send(AudioEvent::LoadPatchChannel(
+        CH_BASS,
+        Box::new(Preset::C64Bass.params()),
+    ))?;
 
-    {
-        // Slapback delay.
-        let mut p = lead_base();
-        p.delay = DelayParams {
-            time_ms: 80.0,
-            feedback: 0.0,
-            mix: 0.6,
-        };
-        send(AudioEvent::LoadPatchChannel(CH_LEAD, Box::new(p)))?;
-        println!(
-            "     {:<14}  80 ms slapback, no feedback — chiptune echo",
-            "delay"
-        );
-        play_phrase(&send)?;
-    }
+    println!("=== Synthie Showcase ===");
+    println!("{BPM} BPM  |  Am7  |  2 bars (4 s) per phase\n");
 
-    {
-        // Dotted-eighth delay with feedback.
-        let mut p = lead_base();
-        p.delay = DelayParams {
-            time_ms: 375.0,
-            feedback: 0.45,
-            mix: 0.45,
-        };
-        send(AudioEvent::LoadPatchChannel(CH_LEAD, Box::new(p)))?;
-        println!(
-            "     {:<14}  375 ms dotted-eighth with feedback — rhythmic tails",
-            "delay fb"
-        );
-        play_phrase(&send)?;
-    }
-
-    {
-        // Chorus.
-        let mut p = lead_base();
-        p.chorus = ChorusParams {
-            rate: 0.5,
-            depth_ms: 3.0,
-            mix: 0.75,
-        };
-        send(AudioEvent::LoadPatchChannel(CH_LEAD, Box::new(p)))?;
-        println!(
-            "     {:<14}  0.5 Hz gentle chorus — shimmer and width",
-            "chorus"
-        );
-        play_phrase(&send)?;
-    }
-
-    {
-        // Bitcrusher.
-        let mut p = lead_base();
-        p.crusher = CrusherParams {
-            bits: 4.0,
-            rate: 4.0,
-        };
-        send(AudioEvent::LoadPatchChannel(CH_LEAD, Box::new(p)))?;
-        println!(
-            "     {:<14}  4-bit depth, rate/4 decimation — lo-fi crunch",
-            "bitcrusher"
-        );
-        play_phrase(&send)?;
-    }
-
-    // -------------------------------------------------------------------
-    // § 5  Arpeggiator
-    // -------------------------------------------------------------------
+    osc_waveforms(&send)?;
+    osc2_pairing(&send)?;
+    filter_modulation(&send)?;
+    fx_chain(&send)?;
     #[cfg(feature = "arp")]
-    {
-        println!("\n§ 5  Arpeggiator (Am7: A3 C4 E4 G4  |  16th-note rate)");
-        println!("     {:<8}  description", "mode");
-        println!("     {}", "-".repeat(44));
-
-        let arp_rate = BPM * 4.0 / 60.0; // 16th notes
-        let arp_notes = [MidiNote(57), MidiNote(60), MidiNote(64), MidiNote(67)];
-
-        let arp_lead = Preset::ArpLead.params();
-
-        for (mode, desc) in [
-            (ArpMode::Up, "ascending, then wrap to root"),
-            (ArpMode::Down, "descending, then wrap to top"),
-            (ArpMode::UpDown, "ping-pong, no endpoint repeat"),
-            (ArpMode::Random, "LFSR pseudo-random sequence"),
-        ] {
-            let mut p = arp_lead.clone();
-            p.arp = ArpParams {
-                enabled: false,
-                rate: arp_rate,
-                gate: 0.75,
-                mode,
-                ..ArpParams::default()
-            };
-            send(AudioEvent::LoadPatchChannel(CH_LEAD, Box::new(p)))?;
-            send(AudioEvent::ArpSetNotes(CH_LEAD, arp_notes, 4))?;
-            send(AudioEvent::ArpEnabled(CH_LEAD, true))?;
-
-            let mode_name = match mode {
-                ArpMode::Up => "Up",
-                ArpMode::Down => "Down",
-                ArpMode::UpDown => "UpDown",
-                ArpMode::Random => "Random",
-            };
-            println!("     {mode_name:<8}  {desc}");
-            play_arp_phrase(&send)?;
-        }
-
-        send(AudioEvent::ArpEnabled(CH_LEAD, false))?;
-    }
+    arpeggiator(&send)?;
 
     println!("\nDone.");
     send(AudioEvent::Panic)?;

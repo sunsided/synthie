@@ -33,11 +33,6 @@ pub const MAX_RENDER_SECONDS: f32 = 600.0;
 /// trimmed. A lone note plays at a voice's full
 /// level (no polyphony normalization), at the default master gain.
 #[must_use]
-#[allow(
-    clippy::cast_possible_truncation,
-    clippy::cast_sign_loss,
-    clippy::cast_precision_loss
-)]
 pub fn render_note(
     params: &SynthParams,
     note: MidiNote,
@@ -45,19 +40,23 @@ pub fn render_note(
     sample_rate: u32,
     max_seconds: f32,
 ) -> Vec<f32> {
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "audio sample rates are far below 2^24, so the conversion is exact"
+    )]
     let rate = sample_rate as f32;
     let mut synth = SynthProcessor::<1>::new(rate);
     synth.set_voice_normalization(VoiceNormalization::Off);
 
     // NaN clamps to NaN and casts to 0: an empty render.
-    let max = (max_seconds.clamp(0.0, MAX_RENDER_SECONDS) * rate) as usize;
-    let hold = (hold_seconds.max(0.0) * rate) as usize;
+    let max = seconds_to_frames(max_seconds.clamp(0.0, MAX_RENDER_SECONDS), rate);
+    let hold = seconds_to_frames(hold_seconds.max(0.0), rate);
     let echo_gap = if params.delay.mix > 0.0 {
         params.delay.time_ms / 1000.0
     } else {
         0.0
     };
-    let tail = ((0.05 + echo_gap) * rate) as usize;
+    let tail = seconds_to_frames(0.05 + echo_gap, rate);
     let mut out = Vec::new();
     let mut quiet = 0;
     let mut events = vec![
@@ -92,6 +91,19 @@ pub fn render_note(
         .map_or(0, |i| i + 1);
     out.truncate(end);
     out
+}
+
+/// Number of whole frames in `seconds` at `rate` frames per second.
+///
+/// Rounds toward zero and saturates: negative or `NaN` durations give `0`,
+/// overly long ones `usize::MAX`.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "the saturating float-to-int cast is the intended rounding"
+)]
+fn seconds_to_frames(seconds: f32, rate: f32) -> usize {
+    (seconds * rate) as usize
 }
 
 /// Write `samples` (mono, `-1.0..=1.0`) as a 16-bit PCM WAV file.
@@ -129,7 +141,10 @@ pub fn write_wav(
     out.write_all(&data_len.to_le_bytes())?;
     let mut bytes = Vec::with_capacity(samples.len() * 2);
     for &s in samples {
-        #[allow(clippy::cast_possible_truncation)] // clamped to the i16 range
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "the sample is clamped to the i16 range before the cast"
+        )]
         let v = (s.clamp(-1.0, 1.0) * f32::from(i16::MAX)) as i16;
         bytes.extend_from_slice(&v.to_le_bytes());
     }

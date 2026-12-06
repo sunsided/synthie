@@ -73,6 +73,7 @@ fn main() -> Result<()> {
     Ok(())
 }
 
+/// A default-curve [`Tween`] that runs for `duration`.
 fn tween(duration: Duration) -> Tween {
     Tween {
         duration,

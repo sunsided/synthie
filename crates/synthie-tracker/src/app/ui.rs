@@ -36,8 +36,6 @@ use crate::app::CAN_QUIT;
 use crate::app::state::TrackerState;
 use crate::tracker::{DRUM_TRACK, KIT, KIT_SIZE, SYNTH_TRACKS, Step, TOTAL_TRACKS, note_name};
 
-// ─── Palette ─────────────────────────────────────────────────────────────────
-
 /// Signature colour per synth channel; the drum track uses [`DRUM_COLOR`].
 const CHANNEL_COLORS: [Color; SYNTH_TRACKS] = [CYAN, GREEN, YELLOW, ORANGE];
 /// Drum track colour.
@@ -58,8 +56,6 @@ pub(crate) const DRUM_GLYPHS: [(&str, &str, Color); KIT_SIZE] = [
 /// Background of the cursor row (between stripe and cursor-cell intensity).
 const BG_CURSOR_ROW: Color = Color::Rgb(36, 26, 66);
 
-// ─── Column widths ───────────────────────────────────────────────────────────
-
 /// Width of the row-number column (characters).
 const COL_ROW_W: usize = 4;
 /// Width of each synth track column.
@@ -75,8 +71,6 @@ const SIDE_W: u16 = 34;
 fn track_color(track: usize) -> Color {
     CHANNEL_COLORS.get(track).copied().unwrap_or(DRUM_COLOR)
 }
-
-// ─── Entry point ─────────────────────────────────────────────────────────────
 
 /// Top-level draw call: the editor, plus the help overlay when requested.
 ///
@@ -126,8 +120,6 @@ pub fn draw_in(
     widgets::modal(frame, area, footer, &state.modal);
 }
 
-// ─── Header ──────────────────────────────────────────────────────────────────
-
 /// Logo, transport badge, and song stats with a playhead progress bar.
 fn draw_header(frame: &mut Frame, area: Rect, state: &TrackerState) {
     let block = panel("", false);
@@ -139,7 +131,11 @@ fn draw_header(frame: &mut Frame, area: Rect, state: &TrackerState) {
     } else if state.is_playing() {
         // Breathe between full and dimmed green while running.
         let glow = theme::pulse(1.0);
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // glow ∈ [0, 1]
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "glow ∈ [0, 1]"
+        )]
         let shade = Color::Rgb(0, 170 + (glow * 85.0) as u8, 90 + (glow * 50.0) as u8);
         Span::styled(" ▶ PLAY ", badge_style(shade))
     } else {
@@ -154,7 +150,7 @@ fn draw_header(frame: &mut Frame, area: Rect, state: &TrackerState) {
     let len = state.song.pattern.len;
     let (pos, frac) = if state.is_playing() {
         let step = state.playing_step();
-        #[allow(clippy::cast_precision_loss)] // pattern length ≤ STEPS
+        #[expect(clippy::cast_precision_loss, reason = "pattern length ≤ STEPS")]
         let frac = (step + 1) as f32 / len.max(1) as f32;
         (format!("{step:02}/{len:02}"), frac)
     } else {
@@ -186,8 +182,6 @@ fn badge_style(color: Color) -> Style {
         .bg(color)
         .add_modifier(Modifier::BOLD)
 }
-
-// ─── Pattern grid ────────────────────────────────────────────────────────────
 
 /// Pattern editor: two header lines, a rule, then one line per step.
 fn draw_grid(frame: &mut Frame, area: Rect, state: &TrackerState) {
@@ -374,8 +368,6 @@ fn cell_spans(
     vec![Span::styled(fit(&text, COL_SYNTH_W), style)]
 }
 
-// ─── Side column ─────────────────────────────────────────────────────────────
-
 /// Output scope above a per-channel activity mixer.
 fn draw_side(frame: &mut Frame, area: Rect, state: &TrackerState, data: &[(f64, f64)], level: f32) {
     let mixer_h = u16::try_from(TOTAL_TRACKS).unwrap_or(u16::MAX) + 6;
@@ -413,8 +405,6 @@ fn draw_side(frame: &mut Frame, area: Rect, state: &TrackerState, data: &[(f64, 
 
     frame.render_widget(Paragraph::new(lines), inner);
 }
-
-// ─── Status bar ──────────────────────────────────────────────────────────────
 
 /// What clicking a footer hint does.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -483,8 +473,6 @@ fn draw_footer(frame: &mut Frame, area: Rect, state: &TrackerState) {
     widgets::footer(frame, area, &toolbar_hints(), &state.status_msg);
 }
 
-// ─── Help overlay ────────────────────────────────────────────────────────────
-
 /// Key reference popup drawn over the editor.
 fn draw_help(frame: &mut Frame, area: Rect) {
     const KW: usize = 11;
@@ -546,8 +534,6 @@ fn draw_help(frame: &mut Frame, area: Rect) {
         rect,
     );
 }
-
-// ─── Helpers ─────────────────────────────────────────────────────────────────
 
 /// Width of the key-reference popup, borders included.
 const HELP_W: u16 = 62;

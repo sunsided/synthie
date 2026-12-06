@@ -2,3 +2,4 @@
 .task/
 crates/synthie/Cargo.lock
 crates/*/dist/
+lcov.info

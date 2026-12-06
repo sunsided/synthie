@@ -17,18 +17,25 @@ use synthie::params::{
     OscParams, SynthParams, Waveform,
 };
 
+/// Tempo in beats per minute.
 const BPM: f32 = 100.0;
 
+/// Converts `n` beats at [`BPM`] into wall-clock time.
 fn beats(n: f32) -> Duration {
     Duration::from_secs_f32(n * 60.0 / BPM)
 }
 
+/// A note-on or note-off on the lead channel.
 struct TimedEvent {
+    /// Offset from the start of the phrase.
     at: Duration,
+    /// `true` starts the note, `false` releases it.
     on: bool,
+    /// MIDI note number.
     midi: u8,
 }
 
+/// Note-on at beat `at` and note-off `hold` beats later for MIDI note `midi`.
 fn note(at: f32, hold: f32, midi: u8) -> [TimedEvent; 2] {
     [
         TimedEvent {
@@ -110,14 +117,20 @@ fn base_patch() -> SynthParams {
     }
 }
 
+/// One modulation setup auditioned over the phrase.
 struct Phase {
+    /// Short setup name printed in the left column.
     label: &'static str,
+    /// What to listen for, printed after the label.
     desc: &'static str,
+    /// Adds this phase's modulation to a fresh base patch.
     apply: fn(&mut SynthParams),
 }
 
+/// Leaves the base patch untouched, as a reference.
 fn apply_dry(_p: &mut SynthParams) {}
 
+/// Adds a plucky filter envelope at full depth.
 fn apply_filter_env(p: &mut SynthParams) {
     // Fast attack, medium decay, low sustain: classic SID-style filter pluck.
     p.filter_env = ModEnvParams {
@@ -129,6 +142,7 @@ fn apply_filter_env(p: &mut SynthParams) {
     };
 }
 
+/// Adds a short upward pitch envelope on each attack.
 fn apply_pitch_env(p: &mut SynthParams) {
     // Short upward pitch swoop on attack — videogame / SID percussion flavour.
     p.pitch_env = ModEnvParams {
@@ -140,6 +154,7 @@ fn apply_pitch_env(p: &mut SynthParams) {
     };
 }
 
+/// Sweeps the cutoff with a 4.5 Hz sine LFO: a smooth wah.
 fn apply_lfo_sine(p: &mut SynthParams) {
     p.lfo = LfoParams {
         lfo_rate: 4.5,
@@ -149,6 +164,7 @@ fn apply_lfo_sine(p: &mut SynthParams) {
     };
 }
 
+/// Switches the cutoff between two values with a 3 Hz square LFO.
 fn apply_lfo_square(p: &mut SynthParams) {
     p.lfo = LfoParams {
         lfo_rate: 3.0,
@@ -158,6 +174,7 @@ fn apply_lfo_square(p: &mut SynthParams) {
     };
 }
 
+/// Ramps the cutoff with a 4 Hz sawtooth LFO.
 fn apply_lfo_saw(p: &mut SynthParams) {
     p.lfo = LfoParams {
         lfo_rate: 4.0,
@@ -167,6 +184,7 @@ fn apply_lfo_saw(p: &mut SynthParams) {
     };
 }
 
+/// Jumps the cutoff to random steps with a 3.5 Hz sample-and-hold LFO.
 fn apply_lfo_sh(p: &mut SynthParams) {
     p.lfo = LfoParams {
         lfo_rate: 3.5,
@@ -176,6 +194,7 @@ fn apply_lfo_sh(p: &mut SynthParams) {
     };
 }
 
+/// Combines pitch vibrato on LFO1 with sample-and-hold cutoff on LFO2.
 fn apply_dual_lfo(p: &mut SynthParams) {
     // LFO1: slow sine vibrato on pitch.
     p.lfo = LfoParams {
@@ -193,6 +212,7 @@ fn apply_dual_lfo(p: &mut SynthParams) {
     };
 }
 
+/// Modulation setups in play order, starting with the dry reference.
 static PHASES: &[Phase] = &[
     Phase {
         label: "dry",

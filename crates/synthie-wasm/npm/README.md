@@ -179,4 +179,4 @@ for (const note of [57, 60, 64]) synth.noteOn(note); // A minor, held
 
 ## License
 
-EUPL-1.2
+Licensed under the [European Union Public Licence v1.2](https://github.com/sunsided/synthie/blob/main/LICENSE-EUPL-1.2) (`EUPL-1.2`).

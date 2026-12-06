@@ -15,32 +15,34 @@ compile_error!(
 );
 
 #[cfg(feature = "std")]
-#[allow(dead_code)]
+/// Backend that delegates to the inherent `f32` methods of `std`.
 mod imp {
+    /// Sine of `x` radians.
     #[inline]
     pub fn sinf(x: f32) -> f32 {
         x.sin()
     }
-    #[inline]
-    pub fn cosf(x: f32) -> f32 {
-        x.cos()
-    }
+    /// Tangent of `x` radians; unbounded near odd multiples of pi/2.
     #[inline]
     pub fn tanf(x: f32) -> f32 {
         x.tan()
     }
+    /// `e` raised to the power `x`.
     #[inline]
     pub fn expf(x: f32) -> f32 {
         x.exp()
     }
+    /// `base` raised to the power `exp`.
     #[inline]
     pub fn powf(base: f32, exp: f32) -> f32 {
         base.powf(exp)
     }
+    /// Non-negative square root of `x`; `NaN` for negative `x`.
     #[inline]
     pub fn sqrtf(x: f32) -> f32 {
         x.sqrt()
     }
+    /// Sine and cosine of `x` radians, as `(sin, cos)`.
     #[inline]
     pub fn sin_cos(x: f32) -> (f32, f32) {
         x.sin_cos()
@@ -48,33 +50,35 @@ mod imp {
 }
 
 #[cfg(not(feature = "std"))]
-#[allow(dead_code)]
+/// Backend that delegates to the portable `no_std` implementations in [`libm`].
 mod imp {
+    /// Sine of `x` radians.
     #[inline]
     pub fn sinf(x: f32) -> f32 {
         libm::sinf(x)
     }
-    #[inline]
-    pub fn cosf(x: f32) -> f32 {
-        libm::cosf(x)
-    }
+    /// Tangent of `x` radians; unbounded near odd multiples of pi/2.
     #[inline]
     pub fn tanf(x: f32) -> f32 {
         libm::tanf(x)
     }
+    /// `e` raised to the power `x`.
     #[inline]
     pub fn expf(x: f32) -> f32 {
         libm::expf(x)
     }
+    /// `base` raised to the power `exp`.
     #[inline]
     pub fn powf(base: f32, exp: f32) -> f32 {
         libm::powf(base, exp)
     }
+    /// Non-negative square root of `x`; `NaN` for negative `x`.
     #[inline]
     pub fn sqrtf(x: f32) -> f32 {
         // f32::sqrt() is a core compiler intrinsic — available in no_std.
         x.sqrt()
     }
+    /// Sine and cosine of `x` radians, as `(sin, cos)`.
     #[inline]
     pub fn sin_cos(x: f32) -> (f32, f32) {
         (libm::sinf(x), libm::cosf(x))

@@ -50,11 +50,12 @@ const STOPS: [(u8, u8, u8); 4] = [
 const HEAT: [(u8, u8, u8); 3] = [(57, 255, 140), (255, 228, 77), (255, 56, 96)];
 
 /// Sample a multi-stop gradient at `t` ∈ [0, 1].
-#[allow(
+#[expect(
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
-    clippy::cast_precision_loss
-)] // channel values are clamped to 0..=255; stop counts are tiny
+    clippy::cast_precision_loss,
+    reason = "channel values are clamped to 0..=255; stop counts are tiny"
+)]
 fn sample(stops: &[(u8, u8, u8)], t: f32) -> Color {
     let pos = t.clamp(0.0, 1.0) * (stops.len() - 1) as f32;
     let idx = (pos.floor() as usize).min(stops.len() - 2);

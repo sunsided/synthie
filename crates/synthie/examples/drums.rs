@@ -14,22 +14,34 @@ use anyhow::Result;
 use synthie::audio::engine::{Sequencer, setup_audio_silenced_with_sequencer};
 use synthie::params::{AudioEvent, DrumHit};
 
+/// Tempo in beats per minute.
 const BPM: f32 = 120.0;
+/// Sequencer resolution: sixteenth notes.
 const STEPS_PER_BEAT: f32 = 4.0;
+/// Sixteenths in one 4/4 bar; every lane string in [`Bar`] has this length.
 const STEPS_PER_BAR: usize = 16;
+/// Number of bars in [`SONG`].
 const BARS: usize = 8;
 
 /// One bar as sixteenth-note lanes: `x` hits, anything else rests.
 struct Bar {
+    /// Bass drum lane.
     kick: &'static str,
+    /// Snare lane.
     snare: &'static str,
+    /// Closed hi-hat lane.
     hat: &'static str,
+    /// Open hi-hat lane.
     open_hat: &'static str,
+    /// Crash cymbal lane.
     crash: &'static str,
+    /// Tom lane: `h`, `m` and `l` pick the high, mid and low tom.
     toms: &'static str,
+    /// Hand clap lane.
     clap: &'static str,
 }
 
+/// The basic backbeat: kick on 1 and 3-and, snare on 2 and 4, eighth hats.
 const GROOVE: Bar = Bar {
     kick: "x.......x.x.....",
     snare: "....x.......x...",
@@ -65,16 +77,19 @@ const FILL: Bar = Bar {
     ..GROOVE
 };
 
+/// Two four-bar phrases, each ending in a fill.
 const SONG: [Bar; BARS] = [DOWNBEAT, GROOVE, GROOVE, FILL, DOWNBEAT, LIFT, LIFT, FILL];
 
 /// Plays [`SONG`] once, one sixteenth per tick.
 struct Beat {
+    /// Index of the next sixteenth to play, counted from the start of [`SONG`].
     step: usize,
     /// Fractional frames carried between ticks, so the tempo does not drift.
     frame_error: f32,
 }
 
 impl Beat {
+    /// Drum hits on the current step, one per lane that has a hit there.
     fn hits(&self) -> impl Iterator<Item = DrumHit> {
         let bar = &SONG[(self.step / STEPS_PER_BAR) % BARS];
         let i = self.step % STEPS_PER_BAR;
@@ -102,7 +117,11 @@ impl Beat {
 }
 
 impl Sequencer for Beat {
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "`whole` is a floored, positive frame count of one sixteenth, far below usize::MAX"
+    )]
     fn tick(&mut self, sample_rate: f32, out: &mut Vec<AudioEvent>) -> usize {
         if self.step < BARS * STEPS_PER_BAR {
             out.extend(self.hits().map(AudioEvent::Drum));
@@ -129,7 +148,10 @@ fn main() -> Result<()> {
     };
     let (_stream, _events, _scope) = setup_audio_silenced_with_sequencer(beat, |_| {})?;
 
-    #[allow(clippy::cast_precision_loss)]
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "the song has 128 steps, exactly representable in f32"
+    )]
     let seconds = (BARS * STEPS_PER_BAR) as f32 / STEPS_PER_BEAT * 60.0 / BPM + 2.5;
     std::thread::sleep(Duration::from_secs_f32(seconds));
     Ok(())

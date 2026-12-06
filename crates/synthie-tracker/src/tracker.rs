@@ -24,8 +24,6 @@ pub const TOTAL_TRACKS: usize = SYNTH_TRACKS + 1;
 /// Index of the drum track within `TOTAL_TRACKS`.
 pub const DRUM_TRACK: usize = SYNTH_TRACKS;
 
-// ─── Step ────────────────────────────────────────────────────────────────────
-
 /// A single step on a synth track.
 ///
 /// Notes sustain until the next [`Step::Note`] or [`Step::Off`] on the same
@@ -40,8 +38,6 @@ pub enum Step {
     /// Release the sounding note (shown as `===`).
     Off,
 }
-
-// ─── DrumStep ────────────────────────────────────────────────────────────────
 
 /// The drum kit, in column order: every hit the drum machine can play.
 pub const KIT: [DrumHit; KIT_SIZE] = DrumHit::ALL;
@@ -89,8 +85,6 @@ fn kit_index(hit: DrumHit) -> Option<usize> {
     KIT.iter().position(|&h| h == hit)
 }
 
-// ─── Pattern ─────────────────────────────────────────────────────────────────
-
 /// One pattern: `SYNTH_TRACKS` columns × `STEPS` rows plus a drum track.
 #[derive(Debug, Clone)]
 pub struct Pattern {
@@ -111,8 +105,6 @@ impl Default for Pattern {
         }
     }
 }
-
-// ─── Song ────────────────────────────────────────────────────────────────────
 
 /// Full song data: one pattern + BPM + per-track preset assignments.
 ///
@@ -137,8 +129,6 @@ impl Default for Song {
     }
 }
 
-// ─── Loading pattern songs ───────────────────────────────────────────────────
-
 /// Why a pattern song does not fit the tracker grid.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum LoadError {
@@ -148,16 +138,36 @@ pub enum LoadError {
     /// track for.
     Channel(u8),
     /// Two lanes write the same step of the same track.
-    Overlap { track: usize, step: usize },
+    Overlap {
+        /// The synth track (0-based).
+        track: usize,
+        /// The step (row, 0-based).
+        step: usize,
+    },
     /// A patch change after the first row; the tracker has one patch per
     /// track.
-    PatchChange { track: usize, step: usize },
+    PatchChange {
+        /// The synth track (0-based).
+        track: usize,
+        /// The step (row, 0-based) of the patch change.
+        step: usize,
+    },
     /// A patch that is not in the preset bank.
     UnknownPatch(u16),
     /// A chip arpeggio, which the grid cannot hold.
-    Arpeggio { track: usize, step: usize },
+    Arpeggio {
+        /// The synth track (0-based).
+        track: usize,
+        /// The step (row, 0-based).
+        step: usize,
+    },
     /// A chord cell; a track plays one note per step.
-    Chord { track: usize, step: usize },
+    Chord {
+        /// The synth track (0-based).
+        track: usize,
+        /// The step (row, 0-based).
+        step: usize,
+    },
 }
 
 impl core::fmt::Display for LoadError {
@@ -231,14 +241,7 @@ pub fn from_pattern(song: &pattern::Song, presets: &[Patch]) -> Result<Song, Loa
                 if step > 0 {
                     return Err(LoadError::PatchChange { track, step });
                 }
-                let params = song
-                    .patches
-                    .get(usize::from(index))
-                    .ok_or(LoadError::UnknownPatch(index))?;
-                out.track_patches[track] = presets
-                    .iter()
-                    .position(|p| p.params == *params)
-                    .ok_or(LoadError::UnknownPatch(index))?;
+                out.track_patches[track] = preset_for(song, presets, index)?;
             }
             let step_value = match cell.action {
                 Action::Hold => continue,
@@ -274,7 +277,23 @@ pub fn from_pattern(song: &pattern::Song, presets: &[Patch]) -> Result<Song, Loa
     Ok(out)
 }
 
-// ─── Demo song ───────────────────────────────────────────────────────────────
+/// Index into `presets` of the preset whose parameters equal the song's
+/// patch number `index`.
+///
+/// # Errors
+///
+/// [`LoadError::UnknownPatch`] when the song has no such patch or no preset
+/// matches it.
+fn preset_for(song: &pattern::Song, presets: &[Patch], index: u16) -> Result<usize, LoadError> {
+    let params = song
+        .patches
+        .get(usize::from(index))
+        .ok_or(LoadError::UnknownPatch(index))?;
+    presets
+        .iter()
+        .position(|p| p.params == *params)
+        .ok_or(LoadError::UnknownPatch(index))
+}
 
 /// The startup demo: [`synthie::songs::lazy_jones`], the Lazy Jones /
 /// Kernkraft 400 hook. The `lazy_jones` example plays the same song.
@@ -287,8 +306,6 @@ pub fn demo_song() -> Song {
     from_pattern(&synthie::songs::lazy_jones(), &default_patches())
         .expect("the built-in demo song fits the tracker")
 }
-
-// ─── Helpers ─────────────────────────────────────────────────────────────────
 
 /// Format a MIDI note number as a tracker-style string (e.g. `"C-4"`, `"C#4"`).
 ///

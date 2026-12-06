@@ -15,7 +15,7 @@
 //! assert_ne!(variation, laser);
 //! ```
 
-use crate::param::{Param, ParamKind};
+use crate::param::{Param, ParamKind, choice_value};
 use crate::params::{EnvParams, FilterParams, GlobalParams, SynthParams, Waveform};
 
 /// A category of sound effect for [`generate`].
@@ -68,26 +68,7 @@ impl SfxKind {
 #[must_use]
 pub fn generate(kind: SfxKind, seed: u64) -> SynthParams {
     let mut r = Rng(seed);
-    let mut p = SynthParams {
-        // One-shot: the sound ends on its own while the note is held.
-        env: EnvParams {
-            attack: 0.001,
-            decay: 0.2,
-            sustain: 0.0,
-            release: 0.05,
-            env_reverse: false,
-        },
-        filter: FilterParams {
-            cutoff: 18_000.0,
-            resonance: 0.0,
-            ..FilterParams::default()
-        },
-        global: GlobalParams {
-            glide_time: 0.0,
-            ..GlobalParams::default()
-        },
-        ..SynthParams::default()
-    };
+    let mut p = one_shot_base();
     p.osc.pulse_width = r.range(0.2, 0.5);
 
     match kind {
@@ -97,46 +78,9 @@ pub fn generate(kind: SfxKind, seed: u64) -> SynthParams {
             p.sfx.jump_semitones = r.pick(&[3.0, 4.0, 5.0, 7.0, 12.0]);
             p.sfx.jump_time = r.range(0.03, 0.1);
         }
-        SfxKind::Laser => {
-            p.osc.waveform = r.pick(&[
-                Waveform::Pulse,
-                Waveform::Sawtooth,
-                Waveform::Sine,
-                Waveform::PulseSaw,
-            ]);
-            p.osc.pulse_width = r.range(0.1, 0.5);
-            p.env.decay = r.range(0.1, 0.3);
-            p.sfx.slide = -r.range(3.0, 10.0);
-            if r.chance(0.5) {
-                p.sfx.slide_accel = r.range(0.0, 15.0);
-            }
-            if r.chance(0.4) {
-                p.sfx.pw_sweep = r.range(-2.0, 2.0);
-            }
-        }
-        SfxKind::Explosion => {
-            p.osc.waveform = Waveform::Noise;
-            p.env.decay = r.range(0.4, 1.2);
-            p.filter.cutoff = r.range(1_500.0, 8_000.0);
-            p.sfx.slide = -r.range(0.3, 2.0);
-            if r.chance(0.3) {
-                p.sfx.repeat_rate = r.range(4.0, 12.0);
-            }
-            if r.chance(0.3) {
-                p.crusher.bits = r.range(4.0, 8.0);
-            }
-        }
-        SfxKind::PowerUp => {
-            p.osc.waveform = r.pick(&[Waveform::Pulse, Waveform::Sawtooth, Waveform::PulseSaw]);
-            p.env.decay = r.range(0.3, 0.7);
-            p.sfx.slide = r.range(1.0, 4.0);
-            // Half repeat, a quarter sweep the pulse width, the rest neither.
-            match r.unit() {
-                u if u < 0.5 => p.sfx.repeat_rate = r.range(6.0, 15.0),
-                u if u < 0.75 => p.sfx.pw_sweep = r.range(-1.0, 1.0),
-                _ => {}
-            }
-        }
+        SfxKind::Laser => shape_laser(&mut p, &mut r),
+        SfxKind::Explosion => shape_explosion(&mut p, &mut r),
+        SfxKind::PowerUp => shape_power_up(&mut p, &mut r),
         SfxKind::Hit => {
             p.osc.waveform = r.pick(&[Waveform::Noise, Waveform::Pulse, Waveform::Sawtooth]);
             p.env.decay = r.range(0.05, 0.2);
@@ -158,7 +102,84 @@ pub fn generate(kind: SfxKind, seed: u64) -> SynthParams {
             }
         }
     }
+
     p
+}
+
+/// The shared starting point of every [`generate`] patch: a one-shot
+/// envelope (zero sustain, so the sound ends while the note is held), the
+/// filter wide open, and no glide.
+fn one_shot_base() -> SynthParams {
+    SynthParams {
+        env: EnvParams {
+            attack: 0.001,
+            decay: 0.2,
+            sustain: 0.0,
+            release: 0.05,
+            env_reverse: false,
+        },
+        filter: FilterParams {
+            cutoff: 18_000.0,
+            resonance: 0.0,
+            ..FilterParams::default()
+        },
+        global: GlobalParams {
+            glide_time: 0.0,
+            ..GlobalParams::default()
+        },
+        ..SynthParams::default()
+    }
+}
+
+/// Shape `p` into a [`SfxKind::Laser`]: a fast downward slide, sometimes
+/// accelerating, sometimes with a pulse-width sweep.
+fn shape_laser(p: &mut SynthParams, r: &mut Rng) {
+    p.osc.waveform = r.pick(&[
+        Waveform::Pulse,
+        Waveform::Sawtooth,
+        Waveform::Sine,
+        Waveform::PulseSaw,
+    ]);
+    p.osc.pulse_width = r.range(0.1, 0.5);
+    p.env.decay = r.range(0.1, 0.3);
+    p.sfx.slide = -r.range(3.0, 10.0);
+    if r.chance(0.5) {
+        p.sfx.slide_accel = r.range(0.0, 15.0);
+    }
+
+    if r.chance(0.4) {
+        p.sfx.pw_sweep = r.range(-2.0, 2.0);
+    }
+}
+
+/// Shape `p` into a [`SfxKind::Explosion`]: filtered noise with a long decay
+/// and a slow downward slide, sometimes stuttering or bit-crushed.
+fn shape_explosion(p: &mut SynthParams, r: &mut Rng) {
+    p.osc.waveform = Waveform::Noise;
+    p.env.decay = r.range(0.4, 1.2);
+    p.filter.cutoff = r.range(1_500.0, 8_000.0);
+    p.sfx.slide = -r.range(0.3, 2.0);
+    if r.chance(0.3) {
+        p.sfx.repeat_rate = r.range(4.0, 12.0);
+    }
+
+    if r.chance(0.3) {
+        p.crusher.bits = r.range(4.0, 8.0);
+    }
+}
+
+/// Shape `p` into a [`SfxKind::PowerUp`]: an upward slide, half the time
+/// repeating, a quarter of the time with a pulse-width sweep.
+fn shape_power_up(p: &mut SynthParams, r: &mut Rng) {
+    p.osc.waveform = r.pick(&[Waveform::Pulse, Waveform::Sawtooth, Waveform::PulseSaw]);
+    p.env.decay = r.range(0.3, 0.7);
+    p.sfx.slide = r.range(1.0, 4.0);
+    // Half repeat, a quarter sweep the pulse width, the rest neither.
+    match r.unit() {
+        u if u < 0.5 => p.sfx.repeat_rate = r.range(6.0, 15.0),
+        u if u < 0.75 => p.sfx.pw_sweep = r.range(-1.0, 1.0),
+        _ => {}
+    }
 }
 
 /// A patch with every parameter random within its valid range, except
@@ -168,10 +189,9 @@ pub fn randomize(seed: u64) -> SynthParams {
     let mut r = Rng(seed);
     let mut p = SynthParams::default();
     for &param in Param::ALL.iter().filter(|&&q| q != Param::Volume) {
-        #[allow(clippy::cast_precision_loss)] // a handful of choices
         let value = match param.kind() {
             ParamKind::Float { min, max } => r.range(min, max),
-            ParamKind::Choice(names) => r.range(0.0, names.len() as f32 - 1.0),
+            ParamKind::Choice(names) => r.range(0.0, choice_value(names.len()) - 1.0),
             ParamKind::Toggle => r.unit(),
         };
         param.set(&mut p, value);
@@ -198,6 +218,7 @@ pub fn mutate(params: &SynthParams, seed: u64) -> SynthParams {
 struct Rng(u64);
 
 impl Rng {
+    /// The next 64 random bits; advances the state.
     fn next_u64(&mut self) -> u64 {
         self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
         let mut z = self.0;
@@ -207,22 +228,32 @@ impl Rng {
     }
 
     /// Uniform in `0.0..1.0`.
-    #[allow(clippy::cast_precision_loss)] // 24 bits fit an f32 exactly
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "both operands are at most 2^24, which an f32 holds exactly"
+    )]
     fn unit(&mut self) -> f32 {
         (self.next_u64() >> 40) as f32 / (1_u64 << 24) as f32
     }
 
+    /// Uniform in `lo..hi`.
     fn range(&mut self, lo: f32, hi: f32) -> f32 {
         lo + (hi - lo) * self.unit()
     }
 
+    /// `true` with probability `p` (in `0.0..=1.0`).
     fn chance(&mut self, p: f32) -> bool {
         self.unit() < p
     }
 
-    #[allow(clippy::cast_possible_truncation)] // the index is below `items.len()`
+    /// A uniformly chosen element of `items`.
+    ///
+    /// # Panics
+    ///
+    /// Panics if `items` is empty.
     fn pick<T: Copy>(&mut self, items: &[T]) -> T {
-        items[(self.next_u64() % items.len() as u64) as usize]
+        let index = self.next_u64() % items.len() as u64;
+        items[usize::try_from(index).expect("the index is below `items.len()`, a usize")]
     }
 }
 

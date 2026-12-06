@@ -132,7 +132,6 @@ impl Default for ArpParams {
 }
 
 /// State-variable filter topology selector.
-#[allow(clippy::enum_variant_names)] // LP/BP/HP suffix is standard audio industry terminology
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub enum FilterMode {
@@ -451,7 +450,6 @@ impl LfoShape {
 }
 
 /// LFO section parameters.
-#[allow(clippy::struct_field_names)] // `lfo_` prefix is intentional for clarity in a flat params struct
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct LfoParams {
@@ -508,7 +506,6 @@ impl Default for ModEnvParams {
 }
 
 /// FX section parameters.
-#[allow(clippy::struct_field_names)] // reverb_ prefix is intentional; struct may gain non-reverb fields
 #[derive(Debug, Clone, PartialEq)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct FxParams {

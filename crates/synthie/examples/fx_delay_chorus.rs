@@ -11,30 +11,35 @@ use synthie::audio::engine::setup_audio;
 use synthie::params::{AudioEvent, ChorusParams, DelayParams, MidiNote};
 use synthie::presets::sid::Preset;
 
+/// Tempo in beats per minute.
 const BPM: f32 = 100.0;
+/// Beats in one 4/4 bar.
 const BEATS_PER_BAR: f32 = 4.0;
 
-// --- timing helpers ----------------------------------------------------------
-
+/// Converts `n` beats at [`BPM`] into wall-clock time.
 fn beats(n: f32) -> Duration {
     Duration::from_secs_f32(n * 60.0 / BPM)
 }
 
-// --- phrase ------------------------------------------------------------------
-
 #[derive(Clone, Copy)]
+/// Note event on the lead channel; the payload is the MIDI note number.
 enum Ev {
+    /// Start the note.
     On(u8),
+    /// Release the note.
     Off(u8),
 }
 
 /// One note on/off pair with beat-relative timing.
 #[derive(Clone, Copy)]
 struct TimedEvent {
+    /// Offset from the start of the phrase.
     at: Duration,
+    /// What happens at [`TimedEvent::at`].
     ev: Ev,
 }
 
+/// Note-on at beat `at` and note-off `hold` beats later for MIDI note `midi`.
 fn note(at: f32, hold: f32, midi: u8) -> [TimedEvent; 2] {
     [
         TimedEvent {
@@ -103,15 +108,19 @@ fn build_phrase() -> Vec<TimedEvent> {
     events
 }
 
-// --- FX phases ---------------------------------------------------------------
-
+/// One delay/chorus setting auditioned over the phrase.
 struct FxPhase {
+    /// Short setting name printed in the left column.
     label: &'static str,
+    /// What to listen for, printed after the label.
     desc: &'static str,
+    /// Delay settings applied to the lead patch.
     delay: DelayParams,
+    /// Chorus settings applied to the lead patch.
     chorus: ChorusParams,
 }
 
+/// FX settings in play order, starting with a dry reference.
 static PHASES: &[FxPhase] = &[
     FxPhase {
         label: "dry",
@@ -212,8 +221,6 @@ static PHASES: &[FxPhase] = &[
         },
     },
 ];
-
-// --- main --------------------------------------------------------------------
 
 fn main() -> Result<()> {
     let (_stream, event_tx, _scope_rx) = setup_audio()?;

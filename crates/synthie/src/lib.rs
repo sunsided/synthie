@@ -6,6 +6,24 @@
 //!
 //! Fuzz harnesses and other non-TUI consumers can import [`audio`] and
 //! [`params`] directly without pulling in any terminal dependencies.
+//!
+//! # Signal flow
+//!
+//! [`audio::processor::SynthProcessor`] turns [`params::AudioEvent`]s, sent
+//! live or produced by a [`audio::sequencer::Sequencer`], into samples:
+//!
+//! ```mermaid
+//! flowchart LR
+//!   events[AudioEvent<br/>live or Sequencer] --> channels
+//!   events --> drums[DrumMachine]
+//!   subgraph channels[N synth channels]
+//!     voice[Voice: OSC 1+2, ring mod,<br/>filter, envelopes, LFOs,<br/>arpeggiator, bitcrusher]
+//!   end
+//!   channels -->|sum, voice normalization| mix((+))
+//!   drums --> mix
+//!   mix --> chorus[Chorus] --> delay[Delay] --> reverb[Reverb]
+//!   reverb --> gain[master gain, clamp] --> out[interleaved f32 buffer]
+//! ```
 
 // Safety dance.
 #![forbid(unsafe_code)]
@@ -25,6 +43,11 @@ pub mod presets;
 pub mod render;
 pub mod sfx;
 pub mod songs;
+
+/// Doctests for the code examples in README.md (not part of the API).
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+mod readme_doctests {}
 
 /// Convenience re-exports for common consumers.
 ///

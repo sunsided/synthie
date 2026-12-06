@@ -5,6 +5,8 @@
 //! same rolling oscilloscope buffer ([`scope`]), and the same quit flow
 //! ([`modal`]): `Esc` asks before leaving, `:q` leaves right away.
 
+#![forbid(unsafe_code)]
+
 pub mod key;
 pub mod modal;
 pub mod scope;

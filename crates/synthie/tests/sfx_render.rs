@@ -43,7 +43,12 @@ proptest! {
     ) {
         let rate = 4_000;
         let s = render_note(&randomize(seed), MidiNote(note), hold, rate, max);
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss, clippy::cast_precision_loss)]
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            clippy::cast_precision_loss,
+            reason = "rate is 4 000 (exact in f32) and the clamped product is a small non-negative sample count"
+        )]
         let limit = (max.clamp(0.0, MAX_RENDER_SECONDS) * rate as f32) as usize;
         prop_assert!(s.len() <= limit, "{} samples, limit {}", s.len(), limit);
         prop_assert!(s.iter().all(|x| x.is_finite() && x.abs() <= 1.0));

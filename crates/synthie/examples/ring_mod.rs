@@ -18,18 +18,25 @@ use synthie::params::{
     OscParams, RingModMode, SynthParams, Waveform,
 };
 
+/// Tempo in beats per minute.
 const BPM: f32 = 90.0;
 
+/// Converts `n` beats at [`BPM`] into wall-clock time.
 fn beats(n: f32) -> Duration {
     Duration::from_secs_f32(n * 60.0 / BPM)
 }
 
+/// A note-on or note-off on the lead channel.
 struct TimedEvent {
+    /// Offset from the start of the phrase.
     at: Duration,
+    /// `true` starts the note, `false` releases it.
     on: bool,
+    /// MIDI note number.
     midi: u8,
 }
 
+/// Note-on at beat `at` and note-off `hold` beats later for MIDI note `midi`.
 fn note(at: f32, hold: f32, midi: u8) -> [TimedEvent; 2] {
     [
         TimedEvent {
@@ -66,12 +73,17 @@ fn build_phrase() -> Vec<TimedEvent> {
     events
 }
 
+/// One ring-modulation mode auditioned over the phrase.
 struct Phase {
+    /// Short mode name printed in the left column.
     label: &'static str,
+    /// What to listen for, printed after the label.
     desc: &'static str,
+    /// Ring-mod mode set on OSC2.
     mode: RingModMode,
 }
 
+/// Ring-mod modes in play order, starting with the unmodulated reference.
 static PHASES: &[Phase] = &[
     Phase {
         label: "off",
@@ -95,6 +107,7 @@ static PHASES: &[Phase] = &[
     },
 ];
 
+/// Two-sine patch with an open filter; each phase only changes the ring-mod mode.
 fn base_patch() -> SynthParams {
     SynthParams {
         osc: OscParams {

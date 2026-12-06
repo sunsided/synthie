@@ -20,6 +20,7 @@
 
 #![no_main]
 
+use libfuzzer_sys::arbitrary::{self, Arbitrary};
 use libfuzzer_sys::fuzz_target;
 use synthie::audio::osc::Oscillator;
 use synthie::params::Waveform;
@@ -34,9 +35,8 @@ const WAVEFORMS: [Waveform; 6] = [
     Waveform::Sine,
 ];
 
-/// Packed fuzz input for one oscillator burst.
-#[repr(C)]
-#[derive(Clone, Copy)]
+/// Fuzz input for one oscillator burst.
+#[derive(Clone, Copy, Debug, Arbitrary)]
 struct FuzzInput {
     /// Oscillator frequency in Hz (any finite value accepted by the engine).
     freq_hz: f32,
@@ -48,20 +48,9 @@ struct FuzzInput {
     noise_mix: f32,
     /// Waveform index (treated modulo `WAVEFORMS.len()`).
     waveform_idx: u8,
-    _pad: [u8; 3],
 }
 
-fuzz_target!(|data: &[u8]| {
-    if data.len() < size_of::<FuzzInput>() {
-        return;
-    }
-
-    let mut raw = [0u8; size_of::<FuzzInput>()];
-    raw.copy_from_slice(&data[..size_of::<FuzzInput>()]);
-    // SAFETY: FuzzInput contains only f32/u8/padding; all bit patterns are
-    // valid for those types.
-    let fi: FuzzInput = unsafe { std::mem::transmute(raw) };
-
+fuzz_target!(|fi: FuzzInput| {
     // Require finite inputs before applying range constraints.
     if !fi.freq_hz.is_finite()
         || !fi.sample_rate.is_finite()

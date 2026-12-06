@@ -1,7 +1,8 @@
 [package]
 name              = "synthie-wasm"
-version.workspace = true
+version           = "0.10.1"
 edition.workspace = true
+rust-version.workspace = true
 authors.workspace = true
 description       = "WebAssembly bindings for the synthie engine, published to npm as @sunsided/synthie"
 repository.workspace = true
@@ -25,6 +26,3 @@ proptest = { workspace = true }
 [lints]
 workspace = true
 
-[package.metadata.release]
-# Not published; versioned with the workspace. `synthie` cuts the release.
-release = false

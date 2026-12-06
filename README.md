@@ -4,9 +4,8 @@
 [![docs.rs](https://docs.rs/synthie/badge.svg)](https://docs.rs/synthie)
 [![npm](https://img.shields.io/npm/v/@sunsided/synthie.svg)](https://www.npmjs.com/package/@sunsided/synthie)
 [![Live demo](https://img.shields.io/badge/demo-sunsided.github.io%2Fsynthie-ff2eaa.svg)](https://sunsided.github.io/synthie/)
-[![Test](https://github.com/sunsided/synthie/actions/workflows/test.yml/badge.svg)](https://github.com/sunsided/synthie/actions/workflows/test.yml)
-[![Format](https://github.com/sunsided/synthie/actions/workflows/format.yml/badge.svg)](https://github.com/sunsided/synthie/actions/workflows/format.yml)
-[![Fuzz Build](https://github.com/sunsided/synthie/actions/workflows/fuzz-check.yml/badge.svg)](https://github.com/sunsided/synthie/actions/workflows/fuzz-check.yml)
+[![CI](https://github.com/sunsided/synthie/actions/workflows/ci.yml/badge.svg)](https://github.com/sunsided/synthie/actions/workflows/ci.yml)
+[![Fuzz](https://github.com/sunsided/synthie/actions/workflows/fuzz-check.yml/badge.svg)](https://github.com/sunsided/synthie/actions/workflows/fuzz-check.yml)
 
 A polyphonic DSP engine library for Rust. Ships with a terminal synthesizer as its primary demo.
 
@@ -16,11 +15,11 @@ A polyphonic DSP engine library for Rust. Ships with a terminal synthesizer as i
 
 | Crate | Type | Description |
 |---|---|---|
-| [`synthie`](crates/synthie/) | library | DSP engine: oscillators, envelopes, filter, LFO, reverb, preset system |
-| [`synth-tui`](crates/synth-tui/) | binary | Terminal synthesizer — interactive demo of the engine |
-| [`synthie-tracker`](crates/synthie-tracker/) | binary | **Step-sequencer tracker TUI** — 4-channel pattern editor with drum track |
-| [`synthie-ui`](crates/synthie-ui/) | library | Shared neon look for both TUIs — palette, panels, meters, piano strip, scope |
-| [`synthie-wasm`](crates/synthie-wasm/) | npm package | WebAssembly bindings, published as [`@sunsided/synthie`](crates/synthie-wasm/npm/README.md) for browsers (AudioWorklet) and Node.js |
+| [`synthie`](https://github.com/sunsided/synthie/tree/main/crates/synthie/) | library | DSP engine: oscillators, envelopes, filter, LFO, reverb, preset system |
+| [`synth-tui`](https://github.com/sunsided/synthie/tree/main/crates/synth-tui/) | binary | Terminal synthesizer — interactive demo of the engine |
+| [`synthie-tracker`](https://github.com/sunsided/synthie/tree/main/crates/synthie-tracker/) | binary | **Step-sequencer tracker TUI** — 4-channel pattern editor with drum track |
+| [`synthie-ui`](https://github.com/sunsided/synthie/tree/main/crates/synthie-ui/) | library | Shared neon look for both TUIs — palette, panels, meters, piano strip, scope |
+| [`synthie-wasm`](https://github.com/sunsided/synthie/tree/main/crates/synthie-wasm/) | npm package | WebAssembly bindings, published as [`@sunsided/synthie`](https://github.com/sunsided/synthie/blob/main/crates/synthie-wasm/npm/README.md) for browsers (AudioWorklet) and Node.js |
 
 ## Library
 
@@ -80,7 +79,7 @@ A step sequencer with up to 128 steps (eight bars of 16ths), 4 independent synth
 
 It starts with the Lazy Jones / Kernkraft 400 hook loaded: the line's melody and bass split across two tracks, the off-beat sub-bass on the second pass, and four-on-the-floor drums. It is the same song as `synthie::songs::lazy_jones` and the `lazy_jones` example (`task example`). Press `Space` to play.
 
-![Tracker screenshot](docs/screenshot-tracker.png)
+![Tracker screenshot](https://raw.githubusercontent.com/sunsided/synthie/main/docs/screenshot-tracker.png)
 
 ```sh
 task tracker          # or: cargo run -p synthie-tracker --release
@@ -116,7 +115,7 @@ The key hints in the footer are clickable, in the terminal and in the browser: a
 
 ## TUI Demo (synth-tui)
 
-![synth-tui screenshot](docs/screenshot.png)
+![synth-tui screenshot](https://raw.githubusercontent.com/sunsided/synthie/main/docs/screenshot.png)
 
 ### Build and Run
 
@@ -211,39 +210,18 @@ The browser builds are always release builds: debug-built DSP is too slow for re
 
 ### npm package
 
-`crates/synthie-wasm` wraps the engine for JavaScript; see its [package README](crates/synthie-wasm/npm/README.md) for usage. `task build:npm` (needs [wasm-pack](https://rustwasm.github.io/wasm-pack/)) builds it into `target/npm`, with one build for browsers and one for Node.js behind conditional exports. Pushing a version tag (`v1.2.3`, or `v1.2.3-rc.1` for a prerelease) runs the `Release` workflow: CI, a GitHub release with the package attached, and publishing to npmjs.com (trusted publishing) and GitHub Packages. The tag must match the workspace version in `Cargo.toml`.
+`crates/synthie-wasm` wraps the engine for JavaScript; see its [package README](https://github.com/sunsided/synthie/blob/main/crates/synthie-wasm/npm/README.md) for usage. `task build:npm` (needs [wasm-pack](https://rustwasm.github.io/wasm-pack/)) builds it into `target/npm`, with one build for browsers and one for Node.js behind conditional exports. Releases are automated with release-plz (see [CONTRIBUTING.md](https://github.com/sunsided/synthie/blob/main/CONTRIBUTING.md#releases)): a `synthie-wasm-v1.2.3` tag runs the `Release` workflow, which runs CI and publishes the package to npmjs.com (trusted publishing) and GitHub Packages.
 
-### Pre-commit hooks
+### Checks and git hooks
 
-This repository uses [`prek`](https://github.com/j178/prek) (a Rust-native pre-commit manager) to enforce hygiene checks before each commit.
-
-**One-time setup:**
-
-```sh
-cargo install prek
-prek install
-```
-
-| Hook | Command | Trigger |
-|---|---|---|
-| `fmt-check` | `cargo fmt --all -- --check` | Any `.rs` change |
-| `clippy` | `cargo clippy --all-targets -- -D warnings` | Any `.rs` or `Cargo.toml` change |
-| `fuzz-build` | `task fuzz:build` | Any `.rs`, `Cargo.toml`, or `Cargo.lock` change |
-
-The `fuzz-build` hook requires `cargo-fuzz` and the nightly toolchain (see [Fuzzing](#fuzzing) below).
-
-Run all hooks manually without committing:
-
-```sh
-prek run --all-files
-```
+`task ci` runs everything CI runs; `task lint`, `task test` and `task doc` are the everyday subsets. The git hooks in `prek.toml` call the same tasks: install them once with `prek install` ([prek](https://github.com/j178/prek)). See [CONTRIBUTING.md](https://github.com/sunsided/synthie/blob/main/CONTRIBUTING.md) for the tools, the code style, branches and commit messages.
 
 ### Benchmarks
 
 `crates/synthie/benches/audio.rs` measures the audio path the way a game uses it: one block in typical situations (idle, one note, all 16 voices, with and without FX, drums), callback sizes from 64 to 2048 frames, every built-in preset, a sequenced song, and offline sound-effect rendering. Throughput is in frames, so `elem/s ÷ 48 000` is the real-time factor.
 
 ```bash
-task bench                                         # or: cargo bench -p synthie
+task bench                                         # all benches; criterion flags after --
 cargo bench -p synthie -- --save-baseline main     # before a change
 cargo bench -p synthie -- --baseline main          # after it: compare
 ```
@@ -252,8 +230,8 @@ cargo bench -p synthie -- --baseline main          # after it: compare
 
 ### Fuzzing
 
-The DSP core (`SvFilter`, `Oscillator`) and `SynthParams` serialisation paths are covered by
-[`cargo-fuzz`](https://github.com/rust-fuzz/cargo-fuzz) harnesses under `fuzz/fuzz_targets/`.
+The DSP core (`SvFilter`, `Oscillator`), patch and pattern parsing, `SynthParams` serialisation and the MIDI parser are covered by
+[`cargo-fuzz`](https://github.com/rust-fuzz/cargo-fuzz) harnesses in `crates/synthie/fuzz/fuzz_targets/`, a separate cargo workspace with its own tasks under `fuzz:`.
 
 **One-time setup:**
 
@@ -262,34 +240,17 @@ cargo install cargo-fuzz
 rustup toolchain install nightly
 ```
 
-**List available targets:**
+**List, build and run targets:**
 
 ```sh
-task fuzz:targets
+task fuzz:list                                     # all targets
+task fuzz:build                                    # compile check, as in CI
+task fuzz:run TARGET=fuzz_filter_stability         # run one target with AddressSanitizer
+task fuzz:run TARGET=fuzz_midi_parse -- -max_total_time=60
+task fuzz:smoke                                    # every target for MAX_TIME seconds (default 10)
 ```
 
-Expected output:
-
-```
-fuzz_filter_stability
-fuzz_osc_safety
-fuzz_params_serde
-```
-
-**Run a target:**
-
-```sh
-task fuzz -- fuzz_filter_stability
-task fuzz -- fuzz_osc_safety
-task fuzz -- fuzz_params_serde
-```
-
-The `fuzz` task sets `RUSTFLAGS=-Z sanitizer=address` and uses the nightly toolchain automatically.
-Pass additional `cargo fuzz` flags after `--` if needed:
-
-```sh
-task fuzz -- fuzz_filter_stability -- -max_total_time=60
-```
+Flags after `--` go to libFuzzer.
 
 **Harness summary:**
 
@@ -298,7 +259,12 @@ task fuzz -- fuzz_filter_stability -- -max_total_time=60
 | `fuzz_filter_stability` | `SvFilter::process` across all modes/params | Output always finite |
 | `fuzz_osc_safety` | `Oscillator::next_sample` for all waveforms | Output always finite |
 | `fuzz_params_serde` | `SynthParams` JSON deserialise + round-trip | No panic; round-trip consistent |
+| `fuzz_midi_parse` | `MidiMessage::parse` on raw MIDI bytes | No panic; values in range; re-encoded message parses back equal |
 
 ## License
 
-Licensed under the [European Union Public Licence v1.2 (EUPL-1.2)](https://joinup.ec.europa.eu/collection/eupl/eupl-text-eupl-12).
+Licensed under the [European Union Public Licence v1.2](https://github.com/sunsided/synthie/blob/main/LICENSE-EUPL-1.2) (`EUPL-1.2`).
+
+The example programs in `crates/synthie/examples` are public domain ([CC0-1.0](https://github.com/sunsided/synthie/blob/main/LICENSES/CC0-1.0.txt)): copy them into anything, no attribution needed.
+
+Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in this work by you shall be licensed as above, without any additional terms or conditions.

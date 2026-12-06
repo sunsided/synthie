@@ -29,28 +29,50 @@ pub enum ParamKind {
     Toggle,
 }
 
+/// Shorthand for a [`ParamKind::Float`] valid in `min..=max`.
 const fn float(min: f32, max: f32) -> ParamKind {
     ParamKind::Float { min, max }
 }
 
+/// Shorthand for [`ParamKind::Toggle`] in the parameter table.
 const TOGGLE: ParamKind = ParamKind::Toggle;
 
-/// Index of `value` in `all`, as a parameter value.
-#[allow(clippy::cast_precision_loss)] // a handful of variants
+/// A choice index as a parameter value.
+///
+/// # Panics
+///
+/// Panics if `index` exceeds [`u16::MAX`]; choice lists hold a handful of
+/// names, so this never happens for a real [`ParamKind::Choice`].
+pub(crate) fn choice_value(index: usize) -> f32 {
+    f32::from(u16::try_from(index).expect("choice lists hold far fewer than 65536 names"))
+}
+
+/// Index of `value` in `all`, as a parameter value; `0.0` if it is missing.
 fn index_of<T: PartialEq>(all: &[T], value: &T) -> f32 {
-    all.iter().position(|v| v == value).unwrap_or(0) as f32
+    choice_value(all.iter().position(|v| v == value).unwrap_or(0))
 }
 
 /// The variant at index `v` (already rounded and clamped by [`Param::set`]).
-#[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+///
+/// Out-of-range indices pick the last variant; `all` must not be empty.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "`v` is a rounded, non-negative choice index far below `usize::MAX`"
+)]
 fn pick<T: Copy>(all: &[T], v: f32) -> T {
     all[(v as usize).min(all.len() - 1)]
 }
 
+/// A boolean as a toggle value: `1.0` for on, `0.0` for off.
 fn toggle(on: bool) -> f32 {
     if on { 1.0 } else { 0.0 }
 }
 
+/// Generates [`Param`] and its path/kind/get/set tables from one list.
+///
+/// Each entry names the variant, its JSON path, its [`ParamKind`], and the
+/// closures that read and write the field of a [`SynthParams`] as an `f32`.
 macro_rules! params {
     ($(
         $(#[$meta:meta])*
@@ -266,8 +288,7 @@ impl Param {
         }
         let value = match self.kind() {
             ParamKind::Float { min, max } => value.clamp(min, max),
-            #[allow(clippy::cast_precision_loss)] // a handful of variants
-            ParamKind::Choice(names) => value.round().clamp(0.0, (names.len() - 1) as f32),
+            ParamKind::Choice(names) => value.round().clamp(0.0, choice_value(names.len() - 1)),
             ParamKind::Toggle => toggle(value >= 0.5),
         };
         self.set_raw(params, value);
@@ -307,8 +328,7 @@ mod tests {
         for &param in Param::ALL {
             let values: Vec<f32> = match param.kind() {
                 ParamKind::Float { min, max } => vec![min, max, f32::midpoint(min, max)],
-                #[allow(clippy::cast_precision_loss)]
-                ParamKind::Choice(names) => (0..names.len()).map(|i| i as f32).collect(),
+                ParamKind::Choice(names) => (0..names.len()).map(choice_value).collect(),
                 ParamKind::Toggle => vec![0.0, 1.0],
             };
             for v in values {
@@ -347,8 +367,7 @@ mod tests {
             let before = other(&p);
             let target = match param.kind() {
                 ParamKind::Float { max, .. } => max,
-                #[allow(clippy::cast_precision_loss)]
-                ParamKind::Choice(names) => (names.len() - 1) as f32,
+                ParamKind::Choice(names) => choice_value(names.len() - 1),
                 ParamKind::Toggle => 1.0 - param.get(&p),
             };
             param.set(&mut p, target);
@@ -367,14 +386,12 @@ mod tests {
                 ParamKind::Float { .. } => assert!(value.is_number(), "{}", param.path()),
                 ParamKind::Toggle => assert!(value.is_boolean(), "{}", param.path()),
                 ParamKind::Choice(names) => {
-                    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-                    let current = names[param.get(&SynthParams::default()) as usize];
+                    let current = pick(names, param.get(&SynthParams::default()));
                     assert_eq!(value, current, "{}", param.path());
                     // Every name must deserialize: set each and compare JSON.
                     let mut p = SynthParams::default();
                     for (i, name) in names.iter().enumerate() {
-                        #[allow(clippy::cast_precision_loss)]
-                        param.set(&mut p, i as f32);
+                        param.set(&mut p, choice_value(i));
                         let json = serde_json::to_value(&p).unwrap();
                         assert_eq!(&json[section][field], name, "{}", param.path());
                     }

@@ -14,6 +14,7 @@ use synthie::params::ChannelNo;
 use synthie::pattern::{Song, SongPlayer, Tempo};
 use synthie::presets::sid::Preset;
 
+/// Builds the four-bar rock riff in E: guitar chords, lead, bass and drums.
 fn song() -> Result<Song> {
     // One row per eighth note at 132 bpm; four bars in E.
     let song = Song::new(Tempo::bpm(132.0, 2))

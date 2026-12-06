@@ -18,10 +18,18 @@ use synthie_ui::{KeyKind, ScopeBuf, web};
 use crate::SCOPE_CAPACITY;
 use crate::app::{input::handle_key, state::AppState, ui::draw_in};
 
-/// Largest UI size in cells; bigger windows get the UI centred with a margin.
+/// Widest UI in cells; wider windows get the UI centred with a margin.
 const MAX_COLS: u16 = 120;
+/// Tallest UI in cells; taller windows get the UI centred with a margin.
 const MAX_ROWS: u16 = 40;
 
+/// Start the synth in the browser: open Web Audio (silent until the first
+/// key press or click), wire keys to the synth, and draw it every animation
+/// frame.
+///
+/// # Panics
+///
+/// If Web Audio output cannot be opened.
 pub fn main() {
     let terminal = web::terminal();
 

@@ -75,7 +75,10 @@ impl<B: AsRef<[f32]>> ScopeBuf<B> {
 
     /// Return waveform data as `(x, y)` pairs suitable for a ratatui `Dataset`.
     #[must_use]
-    #[allow(clippy::cast_precision_loss)] // scope index fits within f64 mantissa for display sizes
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "scope index fits within f64 mantissa for display sizes"
+    )]
     pub fn as_chart_data(&self) -> Vec<(f64, f64)> {
         self.buf
             .iter()

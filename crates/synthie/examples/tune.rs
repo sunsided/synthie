@@ -1,3 +1,12 @@
+//! A sixteen-bar chiptune on the PWM Lead preset: a C–G–Am–F chord
+//! progression, a quarter-note melody on top, and kick plus hi-hats.
+//!
+//! Every event is scheduled up front and sent from the main thread.
+//!
+//! ```sh
+//! cargo run -p synthie --example tune
+//! ```
+
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
@@ -5,30 +14,45 @@ use synthie::audio::engine::setup_audio;
 use synthie::params::{AudioEvent, DrumHit};
 use synthie::presets::sid::Preset;
 
+/// Tempo in beats per minute.
 const BPM: f32 = 110.0;
+/// Length of the tune in bars.
 const BARS: usize = 16;
+/// Beats in one 4/4 bar.
 const BEATS_PER_BAR: f32 = 4.0;
+/// How long each chord sounds, in beats; just under a bar so chords don't overlap.
 const CHORD_HOLD_BEATS: f32 = 3.7;
+/// How long each melody note sounds, in beats.
 const MELODY_HOLD_BEATS: f32 = 0.85;
+/// Beat positions of the four melody notes inside a bar.
 const BEAT_OFFSETS: [f32; 4] = [0.0, 1.0, 2.0, 3.0];
 
 #[derive(Clone, Copy)]
+/// What a [`TimedEvent`] does; note payloads are MIDI note numbers.
 enum ScheduledKind {
+    /// Start a note.
     NoteOn(u8),
+    /// Release a note.
     NoteOff(u8),
+    /// Trigger a drum-machine hit.
     Drum(DrumHit),
 }
 
 #[derive(Clone, Copy)]
+/// One scheduled event of the tune.
 struct TimedEvent {
+    /// Offset from the start of the tune.
     at: Duration,
+    /// What happens at [`TimedEvent::at`].
     kind: ScheduledKind,
 }
 
+/// Converts `n` beats at [`BPM`] into wall-clock time.
 fn beats(n: f32) -> Duration {
     Duration::from_secs_f32(n * 60.0 / BPM)
 }
 
+/// Kick on beats 1 and 3 plus eighth hi-hats, the last one open, for every bar.
 fn build_drum_pattern() -> Vec<TimedEvent> {
     let mut drum_events = Vec::with_capacity(BARS * 10);
     let hat_offsets: [f32; 8] = [0.0, 0.5, 1.0, 1.5, 2.0, 2.5, 3.0, 3.5];
@@ -61,6 +85,7 @@ fn build_drum_pattern() -> Vec<TimedEvent> {
     drum_events
 }
 
+/// Chords, melody and drums for all [`BARS`] bars, sorted by time.
 fn build_tune() -> Vec<TimedEvent> {
     let progression: [[u8; 3]; 4] = [
         [60, 64, 67], // C major

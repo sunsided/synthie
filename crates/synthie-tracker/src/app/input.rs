@@ -91,7 +91,7 @@ pub fn handle_key(key: Key, state: &mut TrackerState) -> bool {
         return CAN_QUIT && matches!(key.code, KeyCode::Char('c' | 'q'));
     }
 
-    // ── Quit dialog / command line ────────────────────────────────────────────
+    // Quit dialog / command line.
     match state.modal.handle_key(key) {
         ModalAction::Ignored => {}
         ModalAction::Consumed => return false,
@@ -102,7 +102,7 @@ pub fn handle_key(key: Key, state: &mut TrackerState) -> bool {
         }
     }
 
-    // ── Help overlay ──────────────────────────────────────────────────────────
+    // Help overlay.
     if key.code == KeyCode::F(1) {
         state.show_help = !state.show_help;
         return false;
@@ -113,7 +113,7 @@ pub fn handle_key(key: Key, state: &mut TrackerState) -> bool {
         return false;
     }
 
-    // ── Global controls ───────────────────────────────────────────────────────
+    // Global controls.
     match key.code {
         KeyCode::F(12) if CAN_QUIT => return true,
         KeyCode::Esc => {
@@ -230,12 +230,15 @@ fn drum_for_key(code: KeyCode) -> Option<DrumHit> {
     }
 }
 
+/// On the drum track: toggle the drum hit the key stands for, if any.
 fn handle_drum_key(code: KeyCode, state: &mut TrackerState) {
     if let Some(hit) = drum_for_key(code) {
         state.toggle_drum(hit);
     }
 }
 
+/// On a synth track: `1` or `` ` `` enters a note-off, a piano key enters
+/// its note in the current octave.
 fn handle_synth_key(code: KeyCode, state: &mut TrackerState) {
     if matches!(code, KeyCode::Char('1' | '`')) {
         state.enter_note_off();

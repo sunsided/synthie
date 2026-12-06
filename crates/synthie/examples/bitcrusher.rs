@@ -73,6 +73,7 @@ fn dry_sawtooth() -> SynthParams {
     }
 }
 
+/// Crusher settings in play order: label, bit depth, rate divisor, description.
 //  label         bits  rate  description
 static PHASES: &[(&str, f32, f32, &str)] = &[
     ("clean", 16.0, 1.0, "pass-through (no effect)"),

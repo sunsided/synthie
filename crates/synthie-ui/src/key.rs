@@ -9,16 +9,27 @@
 pub enum KeyCode {
     /// A printable character, already shifted (`'A'`, `':'`, …).
     Char(char),
+    /// Enter / Return.
     Enter,
+    /// Escape.
     Esc,
+    /// Backspace (delete to the left).
     Backspace,
+    /// Delete (delete to the right).
     Delete,
+    /// Tab; Shift+Tab arrives as `Tab` with [`Key::shift`] set.
     Tab,
+    /// Arrow up.
     Up,
+    /// Arrow down.
     Down,
+    /// Arrow left.
     Left,
+    /// Arrow right.
     Right,
+    /// Page up.
     PageUp,
+    /// Page down.
     PageDown,
     /// Function key `F1`…`F12`.
     F(u8),
@@ -29,17 +40,24 @@ pub enum KeyCode {
 /// Whether the key went down, auto-repeated, or came up.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeyKind {
+    /// The key went down.
     Press,
+    /// The key is held and the OS sent an auto-repeat.
     Repeat,
+    /// The key came up; only sent where the backend reports releases.
     Release,
 }
 
 /// A key event with the modifiers the front-ends use.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Key {
+    /// The key itself.
     pub code: KeyCode,
+    /// Press, auto-repeat or release.
     pub kind: KeyKind,
+    /// Whether Ctrl was held.
     pub ctrl: bool,
+    /// Whether Shift was held (already applied to [`KeyCode::Char`]).
     pub shift: bool,
 }
 

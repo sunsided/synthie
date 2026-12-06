@@ -14,7 +14,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use cpal::traits::StreamTrait;
 use ratzilla::WebRenderer;
 use ratzilla::event::{MouseButton, MouseEventKind};
-use synthie::audio::engine::setup_audio_silenced_with_sequencer;
+use synthie::audio::engine::{ScopeBatch, setup_audio_silenced_with_sequencer};
 use synthie_ui::{KeyKind, ScopeBuf, web};
 
 use crate::SCOPE_CAPACITY;
@@ -22,10 +22,19 @@ use crate::app::input::{handle_click, handle_key};
 use crate::app::{state::TrackerState, ui::draw_in};
 use crate::tracker::player::Player;
 
-/// Largest UI size in cells; bigger windows get the UI centred with a margin.
+/// Widest UI in cells; wider windows get the UI centred with a margin.
 const MAX_COLS: u16 = 120;
+/// Tallest UI in cells; taller windows get the UI centred with a margin.
 const MAX_ROWS: u16 = 40;
 
+/// Start the tracker in the browser: open Web Audio (silent until the first
+/// key press or click), wire keys and mouse clicks to the tracker, and draw
+/// it every animation frame.
+///
+/// # Panics
+///
+/// If Web Audio output cannot be opened or mouse events cannot be
+/// subscribed to.
 pub fn main() {
     let mut terminal = web::terminal();
 
@@ -84,19 +93,30 @@ pub fn main() {
 
     let mut scope = ScopeBuf::new(scope_rx, SCOPE_CAPACITY);
     terminal.draw_web(move |frame| {
-        scope.update();
-        let mut state = state.borrow_mut();
-        state.tick_meters();
-        let data = scope.as_chart_data();
-        let area = web::centered(frame.area(), MAX_COLS, MAX_ROWS);
-        draw_in(frame, area, &state, &data, scope.level());
-        if !started.get() {
-            web::draw_start_prompt(
-                frame,
-                area,
-                "SYNTHIE TRACKER",
-                "or click · Space plays · F1 keys",
-            );
-        }
+        draw_frame(frame, &mut scope, &mut state.borrow_mut(), started.get());
     });
+}
+
+/// Render one animation frame: advance the meters and scope, draw the
+/// tracker centred in the canvas, and overlay the start prompt until the
+/// first gesture (`started`) has resumed audio.
+fn draw_frame(
+    frame: &mut ratatui::Frame,
+    scope: &mut ScopeBuf<ScopeBatch>,
+    state: &mut TrackerState,
+    started: bool,
+) {
+    scope.update();
+    state.tick_meters();
+    let data = scope.as_chart_data();
+    let area = web::centered(frame.area(), MAX_COLS, MAX_ROWS);
+    draw_in(frame, area, state, &data, scope.level());
+    if !started {
+        web::draw_start_prompt(
+            frame,
+            area,
+            "SYNTHIE TRACKER",
+            "or click · Space plays · F1 keys",
+        );
+    }
 }

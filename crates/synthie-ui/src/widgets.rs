@@ -55,7 +55,7 @@ pub fn panel(title: &str, focused: bool) -> Block<'_> {
 
 /// Animated `▓▒░ S Y N T H I E ░▒▓` wordmark with a slowly scrolling gradient.
 #[must_use]
-#[allow(clippy::cast_precision_loss)] // logo is a couple dozen chars
+#[expect(clippy::cast_precision_loss, reason = "logo is a couple dozen chars")]
 pub fn logo() -> Line<'static> {
     const TEXT: &str = "▓▒░ S Y N T H I E ░▒▓";
     let n = TEXT.chars().count() as f32;
@@ -101,11 +101,12 @@ pub fn keycap(key: &str) -> Span<'_> {
 /// resolution.  Each cell is coloured by `color(position)`; unfilled cells
 /// show a faint dotted track.
 #[must_use]
-#[allow(
+#[expect(
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss,
-    clippy::cast_precision_loss
-)] // widths are terminal columns; eighths are clamped to 0..=8
+    clippy::cast_precision_loss,
+    reason = "widths are terminal columns; eighths are clamped to 0..=8"
+)]
 pub fn bar(frac: f32, width: usize, color: impl Fn(f32) -> Color) -> Vec<Span<'static>> {
     let filled = (frac.clamp(0.0, 1.0) * width as f32 * 8.0).round() as usize;
     let denom = width.saturating_sub(1).max(1) as f32;
@@ -212,7 +213,10 @@ fn scope_range(peak: f64) -> f64 {
 
 /// Auto-ranging Braille oscilloscope with a faint zero line, drawn inside
 /// `block`.  The zoom factor is shown in the bottom-right corner when > 1.
-#[allow(clippy::cast_precision_loss)] // sample count fits well within f64 mantissa
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "sample count fits well within f64 mantissa"
+)]
 pub fn scope(frame: &mut Frame, area: Rect, data: &[(f64, f64)], block: Block) {
     if data.is_empty() {
         frame.render_widget(
@@ -401,8 +405,9 @@ pub fn quit_dialog(frame: &mut Frame, area: Rect) {
     frame.render_widget(Paragraph::new(lines).block(panel("QUIT?", true)), rect);
 }
 
-/// Size of the [`quit_dialog`] box.
+/// Width of the [`quit_dialog`] box in cells, border included.
 const QUIT_W: u16 = 34;
+/// Height of the [`quit_dialog`] box in cells, border included.
 const QUIT_H: u16 = 7;
 /// Row of the buttons inside the [`quit_dialog`] box, border included.
 const QUIT_BUTTONS_ROW: u16 = 4;

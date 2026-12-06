@@ -1,21 +1,40 @@
+# One block per ecosystem; within each, majors and minor/patch updates are separate groups, so a
+# breaking upgrade never hides inside a routine bump. Commit subjects get an ecosystem prefix
+# ("Cargo: Bump ...") instead of Conventional Commits prefixes (no "deps:", "chore:").
+# cooldown follows zizmor's dependabot-cooldown recommendation (7 days).
+# No npm block: the npm package and its type tests have no dependencies.
 version: 2
 updates:
   - package-ecosystem: cargo
-    directory: /
+    directories: ["/", "/crates/synthie/fuzz"]
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+    cooldown:
+      default-days: 7
     labels:
       - dependencies
     commit-message:
-      prefix: "Dependencies"
+      prefix: Cargo
+    groups:
+      cargo-major:
+        update-types: [major]
+      cargo-minor-patch:
+        update-types: [minor, patch]
 
   - package-ecosystem: github-actions
     directory: /
     schedule:
       interval: weekly
     open-pull-requests-limit: 5
+    cooldown:
+      default-days: 7
     labels:
       - dependencies
     commit-message:
-      prefix: "CI/CD"
+      prefix: Actions
+    groups:
+      actions-major:
+        update-types: [major]
+      actions-minor-patch:
+        update-types: [minor, patch]
