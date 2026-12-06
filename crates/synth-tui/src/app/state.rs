@@ -535,11 +535,23 @@ impl AppState {
         self.selected_preset = self.upsert_patch(Patch::new(name, self.params.clone()));
         self.status_msg = if let Some(why) = &self.save_blocked {
             format!("Kept {name} for this session only: {why}")
-        } else if let Err(e) = crate::preset_store::save(&self.patches) {
+        } else if let Err(e) = crate::preset_store::save(&self.user_patches()) {
             format!("Save failed: {e}")
         } else {
             format!("Saved: {name}")
         };
+    }
+
+    /// The presets worth saving: added or edited ones. Unchanged built-ins
+    /// stay out of the file, so a later release's improved built-ins are not
+    /// shadowed by stale copies.
+    fn user_patches(&self) -> Vec<Patch> {
+        let builtins = sid::default_patches();
+        self.patches
+            .iter()
+            .filter(|p| !builtins.contains(p))
+            .cloned()
+            .collect()
     }
 
     /// Add the presets saved in earlier sessions to the bank, replacing
@@ -1352,6 +1364,15 @@ mod tests {
         // The replaced first preset is the one playing: what is heard and
         // edited must follow the list.
         assert_eq!(s.params, tweaked.params);
+    }
+
+    #[test]
+    fn only_added_or_edited_presets_are_saved() {
+        let mut s = state();
+        let tweaked = Patch::new(s.patches[0].name.clone(), s.patches[3].params.clone());
+        let mine = Patch::new("Mine", s.patches[2].params.clone());
+        s.load_user_presets(Ok(vec![tweaked.clone(), mine.clone()]));
+        assert_eq!(s.user_patches(), vec![tweaked, mine]);
     }
 
     #[test]
