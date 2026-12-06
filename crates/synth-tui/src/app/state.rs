@@ -132,6 +132,34 @@ impl SfxAction {
 /// knobs after them have fixed jobs, see [`AppState::turn_knob`].
 pub const ROW_KNOBS: usize = 4;
 
+/// Semitones the pitch bend wheel bends at full throw, the General MIDI
+/// default.
+pub const BEND_RANGE: f32 = 2.0;
+
+/// Turns a wheel or joystick axis into one-shot navigation steps: it fires
+/// once when pushed past 75 % of full throw, and again only after coming
+/// back under 25 %.
+#[derive(Debug, Default)]
+struct Flick {
+    /// Fired and not yet back near the centre.
+    fired: bool,
+}
+
+impl Flick {
+    /// The axis moved to `deflection` (`0.0..=1.0` away from centre);
+    /// whether this is a flick.
+    #[cfg_attr(any(not(feature = "midi"), target_arch = "wasm32"), allow(dead_code))]
+    fn fired(&mut self, deflection: f32) -> bool {
+        if self.fired {
+            self.fired = deflection >= 0.25;
+            false
+        } else {
+            self.fired = deflection > 0.75;
+            self.fired
+        }
+    }
+}
+
 /// Number of computer-keyboard piano keys: two rows of one octave each.
 pub const PIANO_KEY_COUNT: usize = 24;
 
@@ -155,6 +183,10 @@ pub struct AppState {
     sustained: Vec<MidiNote>,
     /// Number of controller knobs seen turning so far; marks their rows.
     pub knob_count: usize,
+    /// Flick detector of the pitch bend wheel (joystick up/down).
+    stick_y: Flick,
+    /// Flick detector of the modulation wheel (joystick right).
+    stick_x: Flick,
     /// Current keyboard octave (piano keys map to this octave and octave+1).
     pub octave: i8,
     /// Name of the currently loaded patch, shown in the title.
@@ -208,6 +240,8 @@ impl AppState {
             sustain: false,
             sustained: Vec::new(),
             knob_count: 0,
+            stick_y: Flick::default(),
+            stick_x: Flick::default(),
             octave: 4,
             current_patch_name,
             patches,
@@ -350,18 +384,38 @@ impl AppState {
         }
     }
 
-    /// Modulation wheel moved: set the vibrato depth, `0.0..=1.0`.
+    /// Pitch bend wheel moved to `t` in `-1.0..=1.0`: bend every note by
+    /// up to [`BEND_RANGE`]. With no note sounding, a flick all the way
+    /// (see [`Flick`]) moves the cursor up or down a row, or in the preset
+    /// list loads the preset above or below.
     // Only MIDI input drives this.
     #[cfg_attr(any(not(feature = "midi"), target_arch = "wasm32"), allow(dead_code))]
-    pub fn vibrato(&self, depth: f32) {
-        self.send(AudioEvent::Vibrato(ChannelNo::DEFAULT, depth));
+    pub fn bend_wheel(&mut self, t: f32) {
+        self.send(AudioEvent::PitchBend(ChannelNo::DEFAULT, t * BEND_RANGE));
+        if !self.stick_y.fired(t.abs()) || !self.held_notes.is_empty() {
+            return;
+        }
+        let up = t > 0.0;
+        if self.selected_section == Section::Presets {
+            self.adjust_preset(if up { 1.0 } else { -1.0 });
+            self.load_preset(self.selected_preset);
+        } else if up {
+            self.prev_param();
+        } else {
+            self.next_param();
+        }
     }
 
-    /// Pitch bend wheel moved: bend every note by `semitones`.
+    /// Modulation wheel moved to `t` in `0.0..=1.0`: set the vibrato depth.
+    /// With no note sounding, a flick all the way (see [`Flick`]) moves to
+    /// the next section.
     // Only MIDI input drives this.
     #[cfg_attr(any(not(feature = "midi"), target_arch = "wasm32"), allow(dead_code))]
-    pub fn pitch_bend(&self, semitones: f32) {
-        self.send(AudioEvent::PitchBend(ChannelNo::DEFAULT, semitones));
+    pub fn mod_wheel(&mut self, t: f32) {
+        self.send(AudioEvent::Vibrato(ChannelNo::DEFAULT, t));
+        if self.stick_x.fired(t) && self.held_notes.is_empty() {
+            self.next_section();
+        }
     }
 
     /// Set `param` to point `t` (`0.0..=1.0`) of its range; `curved`
@@ -1064,6 +1118,44 @@ mod tests {
         state.set_sustain(false);
         assert_eq!(state.held_notes, [MidiNote(64)]);
         assert_eq!(offs(&rx), 1);
+    }
+
+    #[test]
+    fn joystick_flicks_navigate_only_while_no_note_sounds() {
+        let mut state = state();
+        assert_eq!(
+            (state.selected_section, state.selected_param),
+            (Section::Osc, 0)
+        );
+        // Down, held down, back to centre, down again: two rows.
+        for t in [-0.5, -1.0, -0.9, 0.0, -1.0] {
+            state.bend_wheel(t);
+        }
+        assert_eq!(state.selected_param, 2);
+        state.bend_wheel(0.0);
+        state.bend_wheel(1.0);
+        assert_eq!(state.selected_param, 1);
+        state.mod_wheel(1.0);
+        assert_eq!(state.selected_section, Section::Env);
+
+        // While playing, the stick only bends.
+        state.mod_wheel(0.0);
+        state.bend_wheel(0.0);
+        state.note_on(60);
+        state.bend_wheel(-1.0);
+        state.mod_wheel(1.0);
+        assert_eq!(
+            (state.selected_section, state.selected_param),
+            (Section::Env, 0)
+        );
+
+        // In the preset list, flicks load the next preset down.
+        state.note_off(60);
+        state.bend_wheel(0.0);
+        state.selected_section = Section::Presets;
+        state.bend_wheel(-1.0);
+        assert_eq!(state.selected_preset, 1);
+        assert_eq!(state.params, state.patches[1].params);
     }
 
     #[test]

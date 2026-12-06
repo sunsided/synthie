@@ -30,11 +30,6 @@ use crate::app::{
 /// delays (500–660 ms), so holding a key keeps one note going.
 const RELEASE_FALLBACK: Duration = Duration::from_millis(700);
 
-/// Semitones the pitch bend wheel bends at full throw, the General MIDI
-/// default.
-#[cfg(feature = "midi")]
-const BEND_RANGE: f32 = 2.0;
-
 /// Launch the terminal synthesiser application.
 ///
 /// Sets up the panic hook, audio engine, terminal, and event loop, then
@@ -131,10 +126,10 @@ fn run_loop(
                     state.turn_knob(usize::from(knob), f32::from(value) / 127.0);
                 }
                 crate::midi::MidiEvent::ModWheel(value) => {
-                    state.vibrato(f32::from(value) / 127.0);
+                    state.mod_wheel(f32::from(value) / 127.0);
                 }
                 crate::midi::MidiEvent::Bend(value) => {
-                    state.pitch_bend(f32::from(value) / 8192.0 * BEND_RANGE);
+                    state.bend_wheel(f32::from(value) / 8192.0);
                 }
             }
         }
