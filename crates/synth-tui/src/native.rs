@@ -122,13 +122,16 @@ fn run_loop(
             match event {
                 crate::midi::MidiEvent::On(note) => state.note_on(note),
                 crate::midi::MidiEvent::Off(note) => state.note_release(note),
-                crate::midi::MidiEvent::Drum(hit) => state.drum(hit),
+                crate::midi::MidiEvent::Drum(hit, velocity) => {
+                    // Square root: pads read soft, and a light tap should still be heard.
+                    state.drum(hit, (f32::from(velocity) / 127.0).sqrt());
+                }
                 crate::midi::MidiEvent::Sustain(down) => state.set_sustain(down),
                 crate::midi::MidiEvent::Knob(knob, value) => {
                     state.turn_knob(usize::from(knob), f32::from(value) / 127.0);
                 }
                 crate::midi::MidiEvent::ModWheel(value) => {
-                    state.mod_wheel(f32::from(value) / 127.0);
+                    state.vibrato(f32::from(value) / 127.0);
                 }
                 crate::midi::MidiEvent::Bend(value) => {
                     state.pitch_bend(f32::from(value) / 8192.0 * BEND_RANGE);

@@ -288,11 +288,11 @@ impl AppState {
         }
     }
 
-    /// Trigger a one-shot drum hit.
+    /// Trigger a one-shot drum hit at `velocity` in `0.0..=1.0`.
     // Only MIDI input drives this.
     #[cfg_attr(any(not(feature = "midi"), target_arch = "wasm32"), allow(dead_code))]
-    pub fn drum(&self, hit: DrumHit) {
-        self.send(AudioEvent::Drum(hit));
+    pub fn drum(&self, hit: DrumHit, velocity: f32) {
+        self.send(AudioEvent::DrumVelocity(hit, velocity));
     }
 
     /// Rows of the focused section the controller knobs turn: the cursor
@@ -350,11 +350,11 @@ impl AppState {
         }
     }
 
-    /// Modulation wheel moved to `t` in `0.0..=1.0`: set LFO 1's depth.
+    /// Modulation wheel moved: set the vibrato depth, `0.0..=1.0`.
     // Only MIDI input drives this.
     #[cfg_attr(any(not(feature = "midi"), target_arch = "wasm32"), allow(dead_code))]
-    pub fn mod_wheel(&mut self, t: f32) {
-        self.set_param_fraction(Param::LfoDepth, false, t);
+    pub fn vibrato(&self, depth: f32) {
+        self.send(AudioEvent::Vibrato(ChannelNo::DEFAULT, depth));
     }
 
     /// Pitch bend wheel moved: bend every note by `semitones`.

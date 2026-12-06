@@ -38,8 +38,8 @@ pub enum MidiEvent {
     On(u8),
     /// Key released: MIDI note number.
     Off(u8),
-    /// Drum pad hit.
-    Drum(DrumHit),
+    /// Drum pad hit, with its velocity in `1..=127`.
+    Drum(DrumHit, u8),
     /// Sustain pedal down (`true`) or up.
     Sustain(bool),
     /// Knob (0-based) turned to a value in `0..=127`.
@@ -113,7 +113,9 @@ fn parse(message: &[u8]) -> Option<MidiEvent> {
     let (kind, channel) = (status & 0xF0, status & 0x0F);
     let (note, value) = (data1 & 0x7F, data2 & 0x7F);
     match kind {
-        NOTE_ON if channel == DRUM_CHANNEL && value > 0 => pad_drum(note).map(MidiEvent::Drum),
+        NOTE_ON if channel == DRUM_CHANNEL && value > 0 => {
+            pad_drum(note).map(|hit| MidiEvent::Drum(hit, value))
+        }
         // Drum hits are one-shots; their releases mean nothing.
         NOTE_ON | NOTE_OFF if channel == DRUM_CHANNEL => None,
         NOTE_ON if value > 0 => Some(MidiEvent::On(note)),
@@ -152,13 +154,22 @@ mod tests {
     #[test]
     fn drum_channel_notes_hit_drums_on_note_on_only() {
         // Bank A (36–43) plays the kit in order; bank B starts with the clap.
-        assert_eq!(parse(&[0x99, 36, 90]), Some(MidiEvent::Drum(DrumHit::Kick)));
         assert_eq!(
-            parse(&[0x99, 43, 90]),
-            Some(MidiEvent::Drum(DrumHit::TomHigh))
+            parse(&[0x99, 36, 90]),
+            Some(MidiEvent::Drum(DrumHit::Kick, 90))
         );
-        assert_eq!(parse(&[0x99, 44, 90]), Some(MidiEvent::Drum(DrumHit::Clap)));
-        assert_eq!(parse(&[0x99, 45, 90]), Some(MidiEvent::Drum(DrumHit::Kick)));
+        assert_eq!(
+            parse(&[0x99, 43, 9]),
+            Some(MidiEvent::Drum(DrumHit::TomHigh, 9))
+        );
+        assert_eq!(
+            parse(&[0x99, 44, 90]),
+            Some(MidiEvent::Drum(DrumHit::Clap, 90))
+        );
+        assert_eq!(
+            parse(&[0x99, 45, 90]),
+            Some(MidiEvent::Drum(DrumHit::Kick, 90))
+        );
         assert_eq!(parse(&[0x89, 36, 0]), None);
         assert_eq!(parse(&[0x99, 36, 0]), None);
         assert_eq!(parse(&[0x99, 35, 90]), None);

@@ -648,7 +648,6 @@ impl ClapVoice {
 }
 
 /// Drum one-shot synth, mixed as a parallel engine.
-#[derive(Default)]
 pub struct DrumMachine {
     kick: KickVoice,
     snare: SnareVoice,
@@ -656,6 +655,23 @@ pub struct DrumMachine {
     crash: CrashVoice,
     tom: TomVoice,
     clap: ClapVoice,
+    /// Velocity of the last hit of each voice, in mixing order: kick,
+    /// snare, hats, crash, tom, clap.
+    velocity: [f32; 6],
+}
+
+impl Default for DrumMachine {
+    fn default() -> Self {
+        Self {
+            kick: KickVoice::default(),
+            snare: SnareVoice::default(),
+            hats: HatVoice::default(),
+            crash: CrashVoice::default(),
+            tom: TomVoice::default(),
+            clap: ClapVoice::default(),
+            velocity: [1.0; 6],
+        }
+    }
 }
 
 impl DrumMachine {
@@ -672,8 +688,28 @@ impl DrumMachine {
         machine
     }
 
-    /// Trigger a drum one-shot event.
+    /// Trigger a drum one-shot event at full velocity.
     pub fn trigger(&mut self, hit: DrumHit) {
+        self.trigger_velocity(hit, 1.0);
+    }
+
+    /// Trigger a drum one-shot event, its level scaled by `velocity` in
+    /// `0.0..=1.0` (clamped; a non-finite value plays at full velocity).
+    /// The level holds until the voice is hit again.
+    pub fn trigger_velocity(&mut self, hit: DrumHit, velocity: f32) {
+        let slot = match hit {
+            DrumHit::Kick => 0,
+            DrumHit::Snare => 1,
+            DrumHit::HiHatClosed | DrumHit::HiHatOpen => 2,
+            DrumHit::Crash => 3,
+            DrumHit::TomLow | DrumHit::TomMid | DrumHit::TomHigh => 4,
+            DrumHit::Clap => 5,
+        };
+        self.velocity[slot] = if velocity.is_finite() {
+            velocity.clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
         match hit {
             DrumHit::Kick => self.kick.trigger(),
             DrumHit::Snare => self.snare.trigger(),
@@ -690,12 +726,13 @@ impl DrumMachine {
     /// Render one drum sample at the given sample rate.
     #[must_use]
     pub fn process(&mut self, sample_rate: f32) -> f32 {
-        let sum = self.kick.process(sample_rate)
-            + self.snare.process(sample_rate)
-            + self.hats.process()
-            + self.crash.process(sample_rate)
-            + self.tom.process(sample_rate)
-            + self.clap.process();
+        let [kick, snare, hats, crash, tom, clap] = self.velocity;
+        let sum = self.kick.process(sample_rate) * kick
+            + self.snare.process(sample_rate) * snare
+            + self.hats.process() * hats
+            + self.crash.process(sample_rate) * crash
+            + self.tom.process(sample_rate) * tom
+            + self.clap.process() * clap;
         sum * DRUM_GAIN
     }
 
@@ -797,6 +834,26 @@ mod tests {
             render(DrumHit::Snare, SR).len() < out.len() / 2,
             "snare should be short next to the crash"
         );
+    }
+
+    #[test]
+    fn velocity_scales_a_hit_until_the_next_one() {
+        let hits = |velocities: &[f32]| {
+            let mut machine = DrumMachine::new(44_100.0);
+            let mut out = Vec::new();
+            for &v in velocities {
+                machine.trigger_velocity(DrumHit::Kick, v);
+                out.extend((0..1_000).map(|_| machine.process(44_100.0)));
+                machine.panic();
+            }
+            out
+        };
+        let full = hits(&[1.0]);
+        let soft = hits(&[0.5, f32::NAN]);
+        for (f, s) in full.iter().zip(&soft[..1_000]) {
+            assert!((f * 0.5 - s).abs() < 1e-6);
+        }
+        assert_eq!(&soft[1_000..], &full[..], "NaN plays at full velocity");
     }
 
     #[test]
