@@ -17,6 +17,7 @@ pub mod audio;
 #[cfg_attr(docsrs, doc(cfg(feature = "kira")))]
 pub mod kira;
 mod math;
+pub mod midi;
 pub mod param;
 pub mod params;
 pub mod pattern;

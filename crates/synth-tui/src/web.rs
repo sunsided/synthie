@@ -32,6 +32,8 @@ pub fn main() {
     state.load_user_presets(crate::preset_store::load());
     let state = Rc::new(RefCell::new(state));
     let started = Rc::new(Cell::new(false));
+    #[cfg(feature = "midi")]
+    crate::midi::connect(&state);
 
     // Ctrl+S saves the patch here instead of opening the browser's save dialog.
     web::listen_for_keys(&['s'], {
