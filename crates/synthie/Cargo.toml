@@ -2,6 +2,7 @@
 name        = "synthie"
 version           = "0.10.1"
 edition.workspace = true
+rust-version.workspace = true
 authors.workspace = true
 description = "Chiptune-focused synthesizer engine: dual OSC, ring mod, filters, envelopes, LFO, arpeggiator, and FX (reverb, delay, chorus, bitcrusher)"
 repository.workspace = true

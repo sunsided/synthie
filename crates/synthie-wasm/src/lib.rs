@@ -7,6 +7,8 @@
 //! friends apply at the start of the next `render` call, or, given a frame
 //! position, at exactly that frame of the synth's render timeline.
 
+#![forbid(unsafe_code)]
+
 use std::collections::VecDeque;
 
 use serde_json::{Value, json};

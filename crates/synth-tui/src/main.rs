@@ -7,6 +7,8 @@
 //! binary-local modules declared here; the shared look and the waveform scope
 //! buffer come from `synthie-ui`.
 
+#![forbid(unsafe_code)]
+
 mod app;
 #[cfg(feature = "midi")]
 mod midi;
