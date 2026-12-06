@@ -58,6 +58,7 @@ pub fn main() -> Result<()> {
             }
         })?;
 
+    // Load a MOD given on the command line, before taking the terminal.
     #[cfg(feature = "mod-import")]
     let module = load_mod_args()?;
     #[cfg(not(feature = "mod-import"))]
