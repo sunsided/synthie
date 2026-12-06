@@ -6,6 +6,13 @@
 #
 # Run all hooks manually:
 #   prek run --all-files
+#
+# Local hooks call Taskfile tasks so checks stay defined in one place. Fast
+# checks run on commit, the commit subject on commit-msg, slow ones on push.
+
+default_install_hook_types = ["pre-commit", "commit-msg", "pre-push"]
+# License texts are verbatim SPDX downloads; whitespace fixers must not touch them.
+exclude = "^(LICENSES/|LICENSE-)"
 
 # Built-in (Rust-native) hooks shipped with prek — no network, no Python env.
 # https://prek.j178.dev/builtin/
@@ -65,16 +72,55 @@ repo = "local"
 id = "fmt-check"
 name = "Rust format check"
 language = "system"
-entry = "cargo fmt --all -- --check"
+entry = "task fmt:check"
 pass_filenames = false
 files = "\\.rs$"
+
+[[repos.hooks]]
+id = "separators"
+name = "No separator comments"
+language = "system"
+entry = "task lint:separators"
+pass_filenames = false
+files = "\\.rs$"
+
+[[repos.hooks]]
+id = "readme-links"
+name = "Absolute URLs in README files"
+language = "system"
+entry = "task lint:readme"
+pass_filenames = false
+files = "README\\.md$"
+
+[[repos.hooks]]
+id = "typos"
+name = "Typos"
+language = "system"
+entry = "task lint:typos"
+pass_filenames = false
+
+[[repos.hooks]]
+id = "actions"
+name = "actionlint + zizmor"
+language = "system"
+entry = "task lint:actions"
+pass_filenames = false
+files = "^\\.github/"
+
+[[repos.hooks]]
+id = "review-index"
+name = "Review index is current"
+language = "system"
+entry = "task lint:review"
+pass_filenames = false
+files = "^(docs/review/|\\.github/instructions/)"
 
 # 2. Lint — Clippy with warnings denied; matches CI policy.
 [[repos.hooks]]
 id = "clippy"
-name = "Clippy (deny warnings)"
+name = "Clippy (pedantic, deny warnings)"
 language = "system"
-entry = "cargo clippy --all-targets -- -D warnings"
+entry = "task lint:clippy"
 pass_filenames = false
 files = "\\.rs$|Cargo\\.toml$"
 
@@ -87,3 +133,38 @@ language = "system"
 entry = "task fuzz:build"
 pass_filenames = false
 files = "\\.rs$|Cargo\\.toml$|Cargo\\.lock$"
+
+[[repos.hooks]]
+id = "commit-msg"
+name = "Imperative commit subject"
+language = "system"
+entry = "python3 scripts/check-commit-msg.py"
+stages = ["commit-msg"]
+
+[[repos.hooks]]
+id = "branch"
+name = "Branch follows the branching model"
+language = "system"
+entry = "task lint:branch"
+pass_filenames = false
+always_run = true
+stages = ["pre-push"]
+
+# Renders diagrams in a headless browser (mermaid-cli); slow, so on push only.
+[[repos.hooks]]
+id = "mermaid"
+name = "Mermaid diagrams render"
+language = "system"
+entry = "task lint:mermaid"
+pass_filenames = false
+files = "\\.(md|rs)$"
+stages = ["pre-push"]
+
+[[repos.hooks]]
+id = "test"
+name = "Tests"
+language = "system"
+entry = "task test"
+pass_filenames = false
+files = "\\.rs$|Cargo\\.toml$|Cargo\\.lock$"
+stages = ["pre-push"]
