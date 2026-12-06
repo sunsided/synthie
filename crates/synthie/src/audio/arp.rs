@@ -1,6 +1,7 @@
 //! Built-in arpeggiator: fixed-size note list, four playback modes, per-sample
 //! phase-accumulator timing, configurable gate.
 
+use crate::audio::osc::Lfsr;
 use crate::params::{ArpMode, ArpParams, MidiNote};
 
 /// Events produced by one call to [`Arpeggiator::tick`].
@@ -33,8 +34,8 @@ pub struct Arpeggiator {
     gate_fired: bool,
     /// Direction flag for `UpDown` mode: `0` = ascending, `1` = descending.
     direction: u8,
-    /// Galois LFSR state for `Random` mode.
-    lfsr: u32,
+    /// Random source of `Random` mode.
+    lfsr: Lfsr,
 }
 
 #[cfg(feature = "arp")]
@@ -46,7 +47,7 @@ impl Default for Arpeggiator {
             sounding: None,
             gate_fired: false,
             direction: 0,
-            lfsr: 0xACE1_FEED,
+            lfsr: Lfsr::default(),
         }
     }
 }
@@ -125,9 +126,8 @@ impl Arpeggiator {
             ArpMode::Down => self.step = (self.step + count - 1) % count,
             ArpMode::UpDown => self.advance_step_updown(count),
             ArpMode::Random => {
-                self.tick_lfsr();
                 // The remainder is always < count (<= 4), so the fallback never fires.
-                self.step = u8::try_from(self.lfsr % u32::from(count)).unwrap_or(0);
+                self.step = u8::try_from(self.lfsr.next_u32() % u32::from(count)).unwrap_or(0);
             }
         }
     }
@@ -155,15 +155,6 @@ impl Arpeggiator {
             self.direction = 0;
         } else {
             self.step -= 1;
-        }
-    }
-
-    /// Advance the 32-bit Galois LFSR used by `Random` mode by one step.
-    fn tick_lfsr(&mut self) {
-        let bit = self.lfsr & 1;
-        self.lfsr >>= 1;
-        if bit != 0 {
-            self.lfsr ^= 0xB4BC_D35C;
         }
     }
 

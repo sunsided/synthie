@@ -6,12 +6,52 @@
 use crate::params::{LfoShape, Waveform};
 use core::f32::consts::TAU;
 
+/// 32-bit Galois LFSR (feedback polynomial `0xB4BC_D35C`): the cheap
+/// pseudo-random source behind noise, S&H and random arpeggios.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct Lfsr(u32);
+
+impl Default for Lfsr {
+    /// The shared default seed; any non-zero seed avoids the zero-lock state.
+    fn default() -> Self {
+        Self(0xACE1_FEED)
+    }
+}
+
+impl Lfsr {
+    /// An LFSR starting from `seed`, for a sequence independent of the
+    /// default one. `seed` must not be zero, or the register stays zero.
+    pub(crate) fn new(seed: u32) -> Self {
+        Self(seed)
+    }
+
+    /// Advance one step and return the new state.
+    pub(crate) fn next_u32(&mut self) -> u32 {
+        let bit = self.0 & 1;
+        self.0 >>= 1;
+        if bit != 0 {
+            self.0 ^= 0xB4BC_D35C;
+        }
+        self.0
+    }
+
+    /// Advance one step and return the state as a sample in -1..1.
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "noise only needs ~24 bits of the 32-bit LFSR value"
+    )]
+    pub(crate) fn next_f32(&mut self) -> f32 {
+        // Signed reinterpretation maps u32 onto -1..1 (intentional wrap).
+        self.next_u32().cast_signed() as f32 / 2_147_483_648.0
+    }
+}
+
 /// Single oscillator with LFSR-based noise (SID-style: LFSR clocked at osc frequency).
 pub struct Oscillator {
     /// Current oscillator phase, normalised to 0.0 .. 1.0.
     phase: f32,
-    /// 32-bit Galois LFSR state (feedback polynomial 0xB4BCD35C).
-    noise_lfsr: u32,
+    /// Noise source, clocked once per oscillator period.
+    noise: Lfsr,
     /// Most recent LFSR output, held between period boundaries.
     last_noise: f32,
     /// `true` if the phase wrapped during the most recent
@@ -24,7 +64,7 @@ impl Default for Oscillator {
     fn default() -> Self {
         Self {
             phase: 0.0,
-            noise_lfsr: 0xACE1_FEED,
+            noise: Lfsr::default(),
             last_noise: 0.0,
             just_wrapped: false,
         }
@@ -58,7 +98,7 @@ impl Oscillator {
         if self.phase >= 1.0 {
             self.phase -= 1.0;
             self.just_wrapped = true;
-            self.last_noise = self.tick_lfsr();
+            self.last_noise = self.noise.next_f32();
         }
 
         let p = self.phase;
@@ -109,24 +149,6 @@ impl Oscillator {
     pub fn phase_sign(&self) -> f32 {
         if self.phase < 0.5 { 1.0 } else { -1.0 }
     }
-
-    /// Advance the 32-bit Galois LFSR by one step and return a sample in -1..1.
-    ///
-    /// Feedback polynomial: 0xB4BCD35C.  The LFSR is clocked once per oscillator
-    /// period (phase wrap), matching the SID chip's noise behaviour.
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "noise only needs ~24 bits of the 32-bit LFSR value"
-    )]
-    fn tick_lfsr(&mut self) -> f32 {
-        let bit = self.noise_lfsr & 1;
-        self.noise_lfsr >>= 1;
-        if bit != 0 {
-            self.noise_lfsr ^= 0xB4BC_D35C;
-        }
-        // Map u32 → -1..1 via signed reinterpretation (intentional wrapping cast)
-        self.noise_lfsr.cast_signed() as f32 / 2_147_483_648.0
-    }
 }
 
 /// Convert a MIDI note number to Hz (A4 = 69 = 440 Hz).
@@ -150,8 +172,8 @@ pub struct Lfo {
     phase: f32,
     /// Held output value for the S&H shape; updated each period boundary.
     hold: f32,
-    /// 32-bit Galois LFSR state used by the S&H shape.
-    lfsr: u32,
+    /// Random source of the S&H shape.
+    lfsr: Lfsr,
 }
 
 impl Default for Lfo {
@@ -160,7 +182,7 @@ impl Default for Lfo {
         Self {
             phase: 0.0,
             hold: 0.0,
-            lfsr: 0xACE1_FEED,
+            lfsr: Lfsr::default(),
         }
     }
 }
@@ -171,7 +193,7 @@ impl Lfo {
         Self {
             phase: 0.0,
             hold: 0.0,
-            lfsr: lfsr_seed,
+            lfsr: Lfsr::new(lfsr_seed),
         }
     }
 
@@ -181,7 +203,7 @@ impl Lfo {
         if self.phase >= 1.0 {
             self.phase -= 1.0;
             if shape == LfoShape::SampleHold {
-                self.hold = self.tick_lfsr();
+                self.hold = self.lfsr.next_f32();
             }
         }
 
@@ -198,22 +220,6 @@ impl Lfo {
             LfoShape::Sawtooth => 2.0 * p - 1.0,
             LfoShape::SampleHold => self.hold,
         }
-    }
-
-    /// Advance the 32-bit Galois LFSR and return a sample in -1..1.
-    ///
-    /// Feedback polynomial: 0xB4BCD35C (same as `Oscillator`).
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "noise only needs ~24 bits of the 32-bit LFSR value"
-    )]
-    fn tick_lfsr(&mut self) -> f32 {
-        let bit = self.lfsr & 1;
-        self.lfsr >>= 1;
-        if bit != 0 {
-            self.lfsr ^= 0xB4BC_D35C;
-        }
-        self.lfsr.cast_signed() as f32 / 2_147_483_648.0
     }
 }
 
