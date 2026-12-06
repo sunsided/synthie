@@ -4,9 +4,8 @@
 //! for any combination of inputs that can arise in practice, including extreme
 //! parameter values that reach (but stay within) the internal clamping logic.
 //!
-//! The harness interprets the raw fuzz bytes as a tightly-packed struct of
-//! parameter fields, which lets the fuzzer explore the full parameter space
-//! efficiently without relying on arbitrary byte-to-float conversions.
+//! The harness decodes the fuzz bytes into a struct of parameter fields with
+//! `arbitrary`, which lets the fuzzer explore the full parameter space.
 //!
 //! # Invariant
 //! `SvFilter::process` output **must** be finite for all finite inputs when
@@ -14,15 +13,13 @@
 
 #![no_main]
 
+use libfuzzer_sys::arbitrary::{self, Arbitrary};
 use libfuzzer_sys::fuzz_target;
 use synthie::audio::filter::SvFilter;
 use synthie::params::FilterMode;
 
-/// Packed fuzz input for one `SvFilter::process` call.
-///
-/// Exactly 24 bytes; `libfuzzer` will mutate and minimise this struct.
-#[repr(C)]
-#[derive(Clone, Copy)]
+/// Fuzz input for one `SvFilter::process` call.
+#[derive(Clone, Copy, Debug, Arbitrary)]
 struct FuzzInput {
     /// Input sample value (arbitrary — we test all float ranges).
     input: f32,
@@ -36,7 +33,6 @@ struct FuzzInput {
     sample_rate: f32,
     /// Filter mode index (0 → LP, 1 → BP, 2 → HP; treated modulo 3).
     mode_idx: u8,
-    _pad: [u8; 3],
 }
 
 /// All valid `FilterMode` variants in index order.
@@ -46,19 +42,7 @@ const MODES: [FilterMode; 3] = [
     FilterMode::HighPass,
 ];
 
-fuzz_target!(|data: &[u8]| {
-    // Need at least one full FuzzInput (24 bytes).  Silently skip shorter
-    // inputs; the fuzzer will quickly learn to produce valid-length data.
-    if data.len() < size_of::<FuzzInput>() {
-        return;
-    }
-
-    // SAFETY: data is at least size_of::<FuzzInput>() bytes.  We copy it
-    // into a properly-aligned local variable to avoid any alignment UB.
-    let mut raw = [0u8; size_of::<FuzzInput>()];
-    raw.copy_from_slice(&data[..size_of::<FuzzInput>()]);
-    let fi: FuzzInput = unsafe { std::mem::transmute(raw) };
-
+fuzz_target!(|fi: FuzzInput| {
     // Skip inputs with non-finite floats: library pre-condition is finite input.
     // These are valid edges for a real caller, but the filter contract requires
     // callers to supply finite values; our fuzz postcondition is output finiteness.

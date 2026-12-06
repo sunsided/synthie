@@ -296,5 +296,6 @@ fn assert_params_equal(a: &SynthParams, b: &SynthParams) {
     assert_eq!(
         a.global.glide_time, b.global.glide_time,
         "global.glide_time diverged after round-trip"
-    );    assert_eq!(a.sfx, b.sfx, "sfx diverged after round-trip");
+    );
+    assert_eq!(a.sfx, b.sfx, "sfx diverged after round-trip");
 }

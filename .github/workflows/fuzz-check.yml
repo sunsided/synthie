@@ -29,6 +29,7 @@ jobs:
       matrix:
         target:
           - fuzz_filter_stability
+          - fuzz_midi_parse
           - fuzz_osc_safety
           - fuzz_params_serde
           - fuzz_patch_playback

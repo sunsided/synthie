@@ -297,6 +297,7 @@ task fuzz -- fuzz_filter_stability -- -max_total_time=60
 | `fuzz_filter_stability` | `SvFilter::process` across all modes/params | Output always finite |
 | `fuzz_osc_safety` | `Oscillator::next_sample` for all waveforms | Output always finite |
 | `fuzz_params_serde` | `SynthParams` JSON deserialise + round-trip | No panic; round-trip consistent |
+| `fuzz_midi_parse` | `MidiMessage::parse` on raw MIDI bytes | No panic; values in range; re-encoded message parses back equal |
 
 ## License
 

@@ -30,7 +30,8 @@ fuzz_target!(|data: &[u8]| {
 
     if let Err(e) = Lane::parse(channel, text) {
         assert!(
-            text.get(e.offset..).is_some_and(|t| t.starts_with(&e.token)),
+            text.get(e.offset..)
+                .is_some_and(|t| t.starts_with(&e.token)),
             "error at {} does not point at `{}`",
             e.offset,
             e.token
