@@ -4,9 +4,8 @@
 [![docs.rs](https://docs.rs/synthie/badge.svg)](https://docs.rs/synthie)
 [![npm](https://img.shields.io/npm/v/@sunsided/synthie.svg)](https://www.npmjs.com/package/@sunsided/synthie)
 [![Live demo](https://img.shields.io/badge/demo-sunsided.github.io%2Fsynthie-ff2eaa.svg)](https://sunsided.github.io/synthie/)
-[![Test](https://github.com/sunsided/synthie/actions/workflows/test.yml/badge.svg)](https://github.com/sunsided/synthie/actions/workflows/test.yml)
-[![Format](https://github.com/sunsided/synthie/actions/workflows/format.yml/badge.svg)](https://github.com/sunsided/synthie/actions/workflows/format.yml)
-[![Fuzz Build](https://github.com/sunsided/synthie/actions/workflows/fuzz-check.yml/badge.svg)](https://github.com/sunsided/synthie/actions/workflows/fuzz-check.yml)
+[![CI](https://github.com/sunsided/synthie/actions/workflows/ci.yml/badge.svg)](https://github.com/sunsided/synthie/actions/workflows/ci.yml)
+[![Fuzz](https://github.com/sunsided/synthie/actions/workflows/fuzz-check.yml/badge.svg)](https://github.com/sunsided/synthie/actions/workflows/fuzz-check.yml)
 
 A polyphonic DSP engine library for Rust. Ships with a terminal synthesizer as its primary demo.
 

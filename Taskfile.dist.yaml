@@ -1,12 +1,277 @@
+# https://taskfile.dev
+# Keep `ci` in sync with .github/workflows/ci.yml: same checks, same flags.
 version: '3'
+
+includes:
+  fuzz:
+    taskfile: crates/synthie/fuzz/Taskfile.dist.yaml
+    dir: crates/synthie/fuzz
+    optional: true
 
 vars:
   # Build profile switching
   PROFILE: '{{ .PROFILE | default "debug" }}'                # accepts: debug|release
   PROFILE_FLAG: '{{ if eq .PROFILE "release" }}--release{{ end }}'
   PROFILE_DIR: '{{ if eq .PROFILE "release" }}release{{ else }}debug{{ end }}'
+  # Prefer cargo-nextest when installed; fall back to cargo test.
+  NEXTEST:
+    sh: cargo nextest --version >/dev/null 2>&1 && echo yes || echo no
+  # Branching model checked by lint:branch: github (main + feature/) or gitflow.
+  BRANCH_FLOW: github
+
+env:
+  # Newer nextest fails when a crate has no tests; warn instead (ignored by older versions).
+  NEXTEST_NO_TESTS: warn
 
 tasks:
+  fmt:
+    desc: Format all Rust sources and sort the Cargo manifests
+    aliases:
+      - format
+    cmds:
+      - task: sort:toml
+      - cargo fmt --all
+      - task: fuzz:fmt
+
+  fmt:check:
+    desc: Check formatting without modifying files
+    cmds:
+      - cargo fmt --all --check
+
+  lint:
+    desc: Run all linters
+    cmds:
+      - task: lint:clippy
+      - task: lint:separators
+      - task: lint:readme
+      - task: lint:typos
+      - task: lint:mermaid
+      - task: lint:review
+      - task: lint:actions
+
+  lint:clippy:
+    desc: Clippy (pedantic, warnings as errors)
+    cmds:
+      - cargo clippy --workspace --all-targets --all-features -- -D warnings
+
+  lint:fix:
+    desc: Auto-fix clippy findings and typos, then format (review the diff)
+    aliases:
+      - fix
+    cmds:
+      - cargo clippy --workspace --all-targets --all-features --fix --allow-dirty --allow-staged
+      - typos --write-changes
+      - task: fmt
+
+  lint:separators:
+    desc: Fail on `// ----` style separator comments (split the file into modules instead)
+    cmds:
+      - "! grep -rnE --include='*.rs' --exclude-dir=target --exclude-dir=.git --exclude-dir=node_modules '^[[:space:]]*//+[[:space:]]*[-=*#~_/]{4,}' ."
+
+  lint:readme:
+    desc: Fail on relative links or images in README files (crates.io needs absolute URLs)
+    cmds:
+      # `if` instead of `! a | b`: Task's shell does not negate pipelines like bash does.
+      - |
+        # docs/review/README.md is a GitHub-only index with generated relative links.
+        if grep -rnoE --include='README.md' --exclude-dir=target --exclude-dir=.git --exclude-dir=node_modules --exclude-dir=review '(\]\(|src=")[^)"]*' . \
+          | grep -vE ':(\]\(|src=")(https?://|#|mailto:)'; then
+          echo "use absolute URLs for these links (docs/readme.md)"
+          exit 1
+        fi
+
+  lint:typos:
+    desc: Spell-check code and docs
+    preconditions:
+      - sh: command -v typos
+        msg: "typos not found - cargo install --locked typos-cli"
+    cmds:
+      - typos
+
+  lint:mermaid:
+    desc: Render every mermaid diagram (Markdown and doc comments) to catch broken ones
+    cmds:
+      # Passes without mermaid-cli when there are no diagrams; set MMDC to override the command.
+      - python3 scripts/lint-mermaid.py
+
+  lint:review:
+    desc: Check that docs/review/ index and generated Copilot instructions are current
+    cmds:
+      - python3 scripts/review-index.py --check
+
+  review:index:
+    desc: Regenerate docs/review/README.md and .github/instructions/ from the review topics
+    cmds:
+      - python3 scripts/review-index.py
+
+  lint:branch:
+    desc: Check the branch name against the branching model (BRANCH=..., default current)
+    cmds:
+      - sh scripts/check-branch.sh "{{.BRANCH}}" "{{.BRANCH_FLOW}}"
+
+  lint:actions:
+    desc: Lint GitHub Actions workflows (actionlint + zizmor)
+    preconditions:
+      - sh: command -v actionlint
+        msg: "actionlint not found - https://github.com/rhysd/actionlint/blob/main/docs/install.md"
+      - sh: command -v zizmor
+        msg: "zizmor not found - https://docs.zizmor.sh/installation/"
+    cmds:
+      - actionlint
+      - zizmor .github/
+
+  build:
+    desc: Build all targets in the workspace (benches included), then the fuzz targets
+    cmds:
+      - cargo build --workspace --all-targets --all-features {{.CLI_ARGS}}
+      - task: fuzz:build
+
+  build:tui:
+    desc: Build the synthesizer TUI (PROFILE=debug|release)
+    sources:
+      - Cargo.toml
+      - Cargo.lock
+      - crates/**/*.rs
+      - crates/**/*.toml
+    generates:
+      - target/{{.PROFILE_DIR}}/synth-tui
+    requires:
+      vars:
+        - name: PROFILE
+          enum:
+            - debug
+            - release
+    cmds:
+      - cargo build -p synth-tui {{.PROFILE_FLAG}}
+
+  test:
+    desc: Run tests (nextest if installed, cargo test otherwise), then doctests
+    env:
+      RUST_LOG: disabled
+    cmds:
+      # Criterion benches use their own harness, which nextest cannot list.
+      - cmd: cargo nextest run --workspace --all-features -E 'not kind(bench)' {{.CLI_ARGS}}
+        if: '[ "{{.NEXTEST}}" = "yes" ]'
+      - cmd: cargo test --workspace --all-targets --all-features {{.CLI_ARGS}}
+        if: '[ "{{.NEXTEST}}" = "no" ]'
+      - task: test:doc
+
+  test:doc:
+    desc: Run doctests (nextest does not run them)
+    aliases: [test:docs]
+    env:
+      RUST_LOG: disabled
+    cmds:
+      - cargo test --workspace --all-features --doc
+
+  test:prop:
+    desc: Run property tests with a high case count (PROPTEST_CASES, default 10000)
+    env:
+      PROPTEST_CASES: '{{.PROPTEST_CASES | default "10000"}}'
+    cmds:
+      # A nested `task` process inherits env; `task: test` would not.
+      - task test
+
+  bench:
+    desc: "Run benchmarks (criterion flags after --: task bench -- block/)"
+    cmds:
+      # --bench '*': only [[bench]] targets (--benches would include lib harnesses that reject criterion flags).
+      - cargo bench --workspace --bench '*' -- {{.CLI_ARGS}}
+
+  doc:
+    desc: Build docs including private items, warnings as errors (mermaid diagrams rendered)
+    aliases: [docs]
+    env:
+      RUSTDOCFLAGS: -D warnings
+    cmds:
+      - cargo doc --workspace --all-features --no-deps --document-private-items {{.CLI_ARGS}}
+
+  doc:open:
+    desc: Build and open the docs
+    aliases:
+      - docs:open
+      - open:docs
+    cmds:
+      - task: doc
+        vars:
+          CLI_ARGS: --open {{.CLI_ARGS}}
+
+  deny:
+    desc: Check advisories, licenses, bans and sources
+    preconditions:
+      - sh: cargo deny --version
+        msg: "cargo-deny not found - cargo install --locked cargo-deny"
+    cmds:
+      - cargo deny --all-features check
+
+  msrv:
+    desc: Check every crate on its declared rust-version
+    preconditions:
+      - sh: cargo hack --version
+        msg: "cargo-hack not found - cargo install --locked cargo-hack"
+    cmds:
+      - cargo hack check --rust-version --workspace --all-targets --ignore-private
+
+  semver:
+    desc: Check published library crates for semver violations
+    preconditions:
+      - sh: cargo semver-checks --version
+        msg: "cargo-semver-checks not found - cargo install --locked cargo-semver-checks"
+    cmds:
+      - cargo semver-checks --workspace
+
+  coverage:
+    desc: Coverage report (lcov.info, gitignored; HTML with -- --html)
+    preconditions:
+      - sh: cargo llvm-cov --version
+        msg: "cargo-llvm-cov not found - cargo install --locked cargo-llvm-cov"
+    cmds:
+      - cmd: cargo llvm-cov nextest --workspace --all-features -E 'not kind(bench)' --lcov --output-path lcov.info {{.CLI_ARGS}}
+        if: '[ "{{.NEXTEST}}" = "yes" ]'
+      - cmd: cargo llvm-cov --workspace --all-features --lcov --output-path lcov.info {{.CLI_ARGS}}
+        if: '[ "{{.NEXTEST}}" = "no" ]'
+
+  check:wasm:
+    desc: Clippy for the browser builds (wasm32-unknown-unknown)
+    preconditions:
+      - sh: rustup target list --installed | grep -q wasm32-unknown-unknown
+        msg: "wasm32 target missing - rustup target add wasm32-unknown-unknown"
+    cmds:
+      - cargo clippy --target wasm32-unknown-unknown -p synth-tui -p synthie-tracker -p synthie-wasm -- -D warnings
+
+  check:no-std:
+    desc: Clippy for synthie without std (std-only and libm feature sets) and the kira backend without cpal
+    cmds:
+      - cargo clippy -p synthie --all-targets --no-default-features --features std -- -D warnings
+      - cargo clippy -p synthie --all-targets --no-default-features --features libm -- -D warnings
+      - cargo check -p synthie --no-default-features --features kira
+      - cmd: cargo check -p synthie --no-default-features --features kira --target wasm32-unknown-unknown
+
+  ci:
+    desc: Run the CI checks locally (mirrors .github/workflows/ci.yml)
+    aliases:
+      - check
+    cmds:
+      - task: lint:branch
+      - task: fmt:check
+      - task: lint
+      - task: doc
+      - task: test
+      - task: check:wasm
+      - task: check:no-std
+      - task: test:npm
+      - task: deny
+      - task: msrv
+      - task: fuzz:build
+      - task: fuzz:lint
+
+  clean:
+    desc: Remove build output, including fuzz builds (keeps fuzz corpora and crash artifacts)
+    cmds:
+      - cargo clean
+      - task: fuzz:clean
+      - rm -f lcov.info
+
   default:
     cmds:
       - cmd: task --list --sort=none
@@ -21,51 +286,6 @@ tasks:
       - crates/*/Cargo.toml
     cmds:
       - cargo sort --workspace
-
-  fmt:
-    aliases:
-      - format
-    sources:
-      - Cargo.toml
-      - crates/**/*.toml
-      - crates/**/*.rs
-    cmds:
-      - task: sort:toml
-      - cargo fmt --all
-
-  lint:
-    desc: Lint the code
-    cmds:
-      - cargo clippy --all-targets {{.CLI_ARGS}}
-
-  lint-fix:
-    internal: true
-    cmds:
-      - task: lint:fix
-        vars:
-          CLI_ARGS: '{{.CLI_ARGS}}'
-
-  lint:fix:
-    desc: Lint the code and apply fixes
-    aliases:
-      - fix
-    cmds:
-      - cargo clippy --all-targets --fix --allow-staged {{.CLI_ARGS}}
-      - task: fmt
-
-  check:
-    desc: Run all checks — format, lint, compile, and fuzz target build (fuzz skipped if cargo-fuzz/nightly absent)
-    cmds:
-      - cargo fmt --all -- --check
-      - cargo clippy --all-targets -- -D warnings
-      - cargo check
-      - cmd: |
-          if command -v cargo-fuzz >/dev/null 2>&1 && rustup toolchain list 2>/dev/null | grep -q nightly; then
-            task fuzz:build
-          else
-            echo "note: skipping fuzz:build — cargo-fuzz or nightly toolchain not found"
-            echo "      install with: cargo install cargo-fuzz && rustup toolchain install nightly"
-          fi
 
   gc:
     desc: Clean up outdated build artifacts
@@ -83,31 +303,6 @@ tasks:
     cmds:
       - cargo sweep --installed
 
-  clean:
-    desc: Clean all build artifacts (use sweep for a lightweight clean)
-    status:
-      - test ! -d target
-    cmds:
-      - cargo clean
-
-  build:
-    desc: Build the application
-    sources:
-      - Cargo.toml
-      - Cargo.lock
-      - crates/**/*.rs
-      - crates/**/*.toml
-    generates:
-      - target/{{.PROFILE_DIR}}/synth-tui
-    requires:
-      vars:
-        - name: PROFILE
-          enum:
-            - debug
-            - release
-    cmds:
-      - cargo build -p synth-tui {{.PROFILE_FLAG}}
-
   build:timing:
     desc: Build with timings (nightly)
     requires:
@@ -118,25 +313,6 @@ tasks:
             - release
     cmds:
       - cargo +nightly build --workspace --timings=html,json -Zunstable-options {{.PROFILE_FLAG}}
-
-  test:
-    desc: Run all tests
-    env:
-      RUST_LOG: disabled
-    cmds:
-      - cargo test {{.CLI_ARGS}}
-
-  bench:
-    desc: Benchmark the audio path (criterion; pass a filter after --, e.g. `task bench -- block/`)
-    cmds:
-      - cargo bench -p synthie --bench audio {{.CLI_ARGS}}
-
-  test:docs:
-    desc: Run doctests only
-    env:
-      RUST_LOG: disabled
-    cmds:
-      - cargo test --doc {{.CLI_ARGS}}
 
   upgrade:deps:
     desc: Upgrade the dependencies
@@ -338,60 +514,6 @@ tasks:
       - showcase
     cmds:
       - cargo run -p synthie {{.PROFILE_FLAG}} --example showcase -- {{.CLI_ARGS}}
-
-  fuzz:build:
-    desc: Build all fuzz targets (compile check only, no execution)
-    preconditions:
-      - sh: command -v cargo-fuzz
-        msg: "cargo-fuzz not found — please install via cargo install cargo-fuzz"
-      - sh: rustup toolchain list | grep -q nightly
-        msg: "nightly toolchain not found — please install via rustup toolchain install nightly"
-    cmds:
-      - cargo +nightly fuzz build --fuzz-dir crates/synthie/fuzz
-
-  fuzz:targets:
-    desc: List all fuzzing targets
-    preconditions:
-      - sh: command -v cargo-fuzz
-        msg: "cargo-fuzz not found — please install via cargo install cargo-fuzz"
-      - sh: rustup toolchain list | grep -q nightly
-        msg: "nightly toolchain not found — please install via rustup toolchain install nightly"
-    cmds:
-      - cargo fuzz list --fuzz-dir crates/synthie/fuzz
-
-  fuzz:
-    desc: Run fuzzing on the specified target
-    preconditions:
-      - sh: command -v cargo-fuzz
-        msg: "cargo-fuzz not found — please install via cargo install cargo-fuzz"
-      - sh: rustup toolchain list | grep -q nightly
-        msg: "nightly toolchain not found — please install via rustup toolchain install nightly"
-    vars:
-      TARGET: { sh: 'echo {{.CLI_ARGS}}' }
-    env:
-      RUSTFLAGS: -Z sanitizer=address
-    cmds:
-      - cargo +nightly fuzz run --fuzz-dir crates/synthie/fuzz {{.TARGET}}
-
-  docs:
-    desc: Build the documentation; use docs:open to also open it
-    sources:
-      - crates/**/*.toml
-      - crates/**/*.rs
-    generates:
-      - target/doc/**
-    cmds:
-      - rm -rf target/doc
-      - cargo doc --workspace --document-private-items --no-deps {{.CLI_ARGS}}
-
-  docs:open:
-    desc: Build and open the docs
-    aliases:
-      - open:docs
-    cmds:
-      - task: docs
-        vars:
-          CLI_ARGS: --open {{.CLI_ARGS}}
 
   crev:verify:
     desc: Verify the current project against crev
