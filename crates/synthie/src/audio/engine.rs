@@ -42,12 +42,16 @@ pub type ScopeBatch = [f32; SCOPE_BATCH];
 /// Collects every [`SCOPE_DECIMATION`]th frame's first channel into
 /// [`ScopeBatch`]es for the scope display.
 struct ScopeTap {
+    /// Batch being filled; only `batch[..len]` holds samples of the current batch.
     batch: ScopeBatch,
+    /// Number of samples written into `batch`; always `< SCOPE_BATCH` between calls.
     len: usize,
+    /// Frames seen since the last captured one; wraps at [`SCOPE_DECIMATION`].
     counter: usize,
 }
 
 impl ScopeTap {
+    /// An empty tap whose first captured frame is the [`SCOPE_DECIMATION`]th.
     fn new() -> Self {
         Self {
             batch: [0.0; SCOPE_BATCH],
@@ -146,8 +150,10 @@ where
         .default_output_config()
         .context("failed to query default output config")?;
 
-    #[allow(clippy::cast_precision_loss)]
-    // sample rate fits within f32 for all practical audio rates
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "audio sample rates are far below 2^24 Hz, so f32 is exact"
+    )]
     let sample_rate = config.sample_rate() as f32;
     let hw_channels = config.channels() as usize;
 
@@ -290,9 +296,9 @@ mod tests {
     fn the_scope_gets_every_fourth_frame_in_full_batches() {
         let (tx, rx) = bounded(4);
         let mut tap = ScopeTap::new();
-        #[allow(clippy::cast_precision_loss)] // small frame numbers
         let stereo: Vec<f32> = (0..SCOPE_BATCH * SCOPE_DECIMATION)
-            .flat_map(|i| [i as f32, -1.0])
+            .map(|i| f32::from(u16::try_from(i).expect("small frame number")))
+            .flat_map(|x| [x, -1.0])
             .collect();
         // Split mid-way: the decimation phase carries across callbacks.
         let (a, b) = stereo.split_at(2 * 301);
@@ -300,9 +306,9 @@ mod tests {
         assert!(rx.try_recv().is_err(), "no full batch yet");
         tap.push(b, 2, &tx);
         let batch = rx.try_recv().expect("one full batch");
-        #[allow(clippy::cast_precision_loss)]
         let expected: Vec<f32> = (0..SCOPE_BATCH)
-            .map(|i| (i * SCOPE_DECIMATION + SCOPE_DECIMATION - 1) as f32)
+            .map(|i| i * SCOPE_DECIMATION + SCOPE_DECIMATION - 1)
+            .map(|i| f32::from(u16::try_from(i).expect("small frame number")))
             .collect();
         assert_eq!(batch.as_slice(), expected.as_slice());
     }

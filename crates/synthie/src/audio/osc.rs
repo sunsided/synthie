@@ -14,6 +14,8 @@ pub struct Oscillator {
     noise_lfsr: u32,
     /// Most recent LFSR output, held between period boundaries.
     last_noise: f32,
+    /// `true` if the phase wrapped during the most recent
+    /// [`Oscillator::next_sample`] call; drives hard sync.
     just_wrapped: bool,
 }
 
@@ -112,7 +114,10 @@ impl Oscillator {
     ///
     /// Feedback polynomial: 0xB4BCD35C.  The LFSR is clocked once per oscillator
     /// period (phase wrap), matching the SID chip's noise behaviour.
-    #[allow(clippy::cast_precision_loss)] // deliberate DSP normalisation; precision loss is acceptable
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "noise only needs ~24 bits of the 32-bit LFSR value"
+    )]
     fn tick_lfsr(&mut self) -> f32 {
         let bit = self.noise_lfsr & 1;
         self.noise_lfsr >>= 1;
@@ -198,7 +203,10 @@ impl Lfo {
     /// Advance the 32-bit Galois LFSR and return a sample in -1..1.
     ///
     /// Feedback polynomial: 0xB4BCD35C (same as `Oscillator`).
-    #[allow(clippy::cast_precision_loss)] // deliberate DSP normalisation; precision loss is acceptable
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "noise only needs ~24 bits of the 32-bit LFSR value"
+    )]
     fn tick_lfsr(&mut self) -> f32 {
         let bit = self.lfsr & 1;
         self.lfsr >>= 1;
@@ -223,7 +231,10 @@ mod tests {
     }
 
     #[test]
-    #[allow(clippy::float_cmp)] // pulse wave output is exactly ±1.0 by construction
+    #[expect(
+        clippy::float_cmp,
+        reason = "pulse output is exactly ±1.0 by construction"
+    )]
     fn osc_pulse_bounds() {
         let mut osc = Oscillator::default();
         for _ in 0..4410 {
@@ -298,7 +309,6 @@ mod tests {
     }
 
     #[test]
-    #[allow(clippy::float_cmp)] // S&H hold value is an exact bit-identical copy; equality is intentional
     fn lfo_sample_hold_constant_within_cycle() {
         // 441 Hz rate → 100 samples per cycle at 44100 Hz sample rate.
         let mut lfo = Lfo::default();
@@ -320,7 +330,6 @@ mod tests {
     }
 
     #[test]
-    #[allow(clippy::float_cmp)] // LFSR outputs are exact bit patterns; inequality is intentional
     fn lfo_sample_hold_changes_on_wrap() {
         // Verify the held value changes between different cycles.
         let mut lfo = Lfo::default();
@@ -348,7 +357,6 @@ mod tests {
     }
 
     #[test]
-    #[allow(clippy::float_cmp)] // phase_sign returns exact ±1.0 by construction
     fn phase_sign_matches_phase() {
         let mut osc = Oscillator::default();
         // freq=1 Hz, sample_rate=100 Hz → phase increments 0.01 per sample.
@@ -366,7 +374,6 @@ mod tests {
     }
 
     #[test]
-    #[allow(clippy::float_cmp)]
     fn phase_sign_boundary_at_half_period() {
         let mut osc = Oscillator::default();
         // freq=1 Hz, sample_rate=2 Hz → increment = 0.5 exactly (0.5 is representable in f32).

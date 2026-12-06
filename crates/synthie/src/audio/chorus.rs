@@ -21,14 +21,23 @@ const NUM_TAPS: usize = 3;
 
 /// BBD-style 3-tap chorus with sine LFO modulation.
 pub struct Chorus {
+    /// Ring buffer of past input samples, sized for [`MAX_CHORUS_DELAY_MS`] at
+    /// the construction sample rate. Never empty.
     buf: Vec<f32>,
+    /// Index in `buf` the next input sample is written to; always `< buf.len()`.
     write_idx: usize,
     /// Per-tap LFO state as (sin, cos) pairs — advanced via rotation each sample.
     lfo: [(f32, f32); NUM_TAPS],
-    /// Cached rotation step recomputed only when `params.rate` changes.
+    /// Sine of the per-sample LFO phase increment (radians), recomputed only
+    /// when `params.rate` changes.
     sin_inc: f32,
+    /// Cosine of the per-sample LFO phase increment; `1.0` (no rotation) until
+    /// the first processed sample.
     cos_inc: f32,
+    /// LFO rate in Hz that `sin_inc`/`cos_inc` were computed for; `-1.0` forces
+    /// a recompute on the next sample.
     cached_rate: f32,
+    /// Sample rate in Hz the delay line was sized for.
     sample_rate: f32,
 }
 
@@ -38,7 +47,11 @@ impl Chorus {
     /// LFO phases are initialised at 0°, 120°, 240°.
     #[must_use]
     pub fn new(sample_rate: f32) -> Self {
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "positive, ceil'd buffer length of a few thousand samples fits usize"
+        )]
         let len = ((MAX_CHORUS_DELAY_MS / 1000.0) * sample_rate).ceil() as usize;
         Self {
             buf: vec![0.0; len.max(1)],
@@ -69,7 +82,10 @@ impl Chorus {
     /// Process one sample.
     ///
     /// Returns `input` unchanged when `mix < 1e-4` (fast bypass).
-    #[allow(clippy::cast_precision_loss)]
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "buffer length and write index stay far below 2^24, so f32 is exact"
+    )]
     pub fn process(&mut self, input: f32, params: &ChorusParams) -> f32 {
         if params.mix < 1e-4 {
             return input;
@@ -84,7 +100,10 @@ impl Chorus {
 
         // Recompute rotation coefficients only when rate changes.
         // Intentional exact-bits comparison: cached_rate stores the f32 we last used.
-        #[allow(clippy::float_cmp)]
+        #[expect(
+            clippy::float_cmp,
+            reason = "cache check: exact equality with the last used rate is intended"
+        )]
         if params.rate != self.cached_rate {
             let phase_inc = TAU * params.rate / self.sample_rate;
             (self.sin_inc, self.cos_inc) = crate::math::sin_cos(phase_inc);
@@ -119,7 +138,11 @@ impl Chorus {
                 raw
             };
 
-            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            #[expect(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "read_pos is in [0, 2 * buf_len), floored and wrapped into range"
+            )]
             let floor_idx = read_pos.floor() as usize % buf_len;
             let ceil_idx = (floor_idx + 1) % buf_len;
             let frac = read_pos.fract();
@@ -128,7 +151,6 @@ impl Chorus {
 
         self.write_idx = (self.write_idx + 1) % buf_len;
 
-        #[allow(clippy::cast_precision_loss)]
         let wet = tap_sum / NUM_TAPS as f32;
         input * (1.0 - params.mix) + wet * params.mix
     }
@@ -138,6 +160,7 @@ impl Chorus {
 mod tests {
     use super::*;
 
+    /// Build chorus params: LFO `rate` in Hz, `depth_ms` in ms, `mix` in 0.0..=1.0.
     fn params(rate: f32, depth_ms: f32, mix: f32) -> ChorusParams {
         ChorusParams {
             rate,
@@ -147,7 +170,6 @@ mod tests {
     }
 
     #[test]
-    #[allow(clippy::float_cmp)]
     fn bypass_at_zero_mix() {
         let mut c = Chorus::new(44100.0);
         let p = params(0.5, 3.0, 0.0);

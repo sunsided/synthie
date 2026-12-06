@@ -36,6 +36,8 @@ pub enum VoiceNormalization {
 }
 
 impl VoiceNormalization {
+    /// Factor applied to a channel's summed voice output: `1/4` for
+    /// [`Self::Polyphony`], `1.0` for [`Self::Off`].
     fn scale(self) -> f32 {
         match self {
             Self::Polyphony => 1.0 / POLYPHONY_F32,
@@ -66,22 +68,34 @@ const SILENCE: f32 = 1e-5;
 /// audible echoes never counts as the end of the tail.
 const SLEEP_AFTER_SECONDS: f32 = MAX_DELAY_MS / 1000.0 + 0.5;
 
+/// Allocation bookkeeping for one voice of an [`AudioChannel`].
 #[derive(Clone, Copy, Default)]
 struct VoiceSlot {
+    /// Note the voice is held for; `None` once released or never used.
     note: Option<MidiNote>,
+    /// Value of [`AudioChannel::age_counter`] when the voice was last
+    /// triggered; the smallest age is stolen first.
     age: u64,
 }
 
+/// One synthesis channel: a patch, its voice pool and its arpeggiator.
 struct AudioChannel {
+    /// The sanitized patch every voice of this channel plays.
     params: SynthParams,
+    /// The polyphonic voice pool.
     voices: [Voice; POLYPHONY],
+    /// Per-voice allocation state, index-aligned with `voices`.
     slots: [VoiceSlot; POLYPHONY],
+    /// Monotonic note-on counter used to stamp [`VoiceSlot::age`]; saturates
+    /// instead of wrapping and resets on panic.
     age_counter: u64,
+    /// Arpeggiator timing state; its note list lives in `params.arp`.
     #[cfg(feature = "arp")]
     arp: crate::audio::arp::Arpeggiator,
 }
 
 impl AudioChannel {
+    /// A channel with the default patch and all voices idle.
     fn new() -> Self {
         Self {
             params: SynthParams::default(),
@@ -93,6 +107,7 @@ impl AudioChannel {
         }
     }
 
+    /// Number of voices that are held or still releasing.
     fn active_voices(&self) -> usize {
         self.voices
             .iter()
@@ -100,6 +115,7 @@ impl AudioChannel {
             .count()
     }
 
+    /// Whether no voice sounds and no arpeggio is running.
     fn is_idle(&self) -> bool {
         #[cfg(feature = "arp")]
         if self.params.arp.enabled && self.params.arp.count > 0 {
@@ -108,11 +124,14 @@ impl AudioChannel {
         self.active_voices() == 0
     }
 
+    /// Whether voice `idx` is silent, finished releasing and not held.
     fn is_voice_idle(&self, idx: usize) -> bool {
         let voice = &self.voices[idx];
         !voice.active && !voice.env.is_active() && self.slots[idx].note.is_none()
     }
 
+    /// Pick the voice for `midi`: the one already playing it, else an idle
+    /// one, else the oldest (voice stealing). Always `< POLYPHONY`.
     fn allocate_voice_index(&self, midi: MidiNote) -> usize {
         if let Some(idx) = self.slots.iter().position(|s| s.note == Some(midi)) {
             return idx;
@@ -127,6 +146,7 @@ impl AudioChannel {
             .map_or(0, |(idx, _)| idx)
     }
 
+    /// Start `midi`, or add it to the arp list when the arpeggiator is on.
     fn note_on(&mut self, midi: MidiNote, sample_rate: f32) {
         #[cfg(feature = "arp")]
         if self.params.arp.enabled {
@@ -136,6 +156,7 @@ impl AudioChannel {
         self.voice_note_on(midi, sample_rate);
     }
 
+    /// Release `midi`, or remove it from the arp list when the arpeggiator is on.
     fn note_off(&mut self, midi: MidiNote) {
         #[cfg(feature = "arp")]
         if self.params.arp.enabled {
@@ -152,6 +173,7 @@ impl AudioChannel {
         self.voice_note_off(midi);
     }
 
+    /// Trigger a voice for `midi` directly, bypassing the arpeggiator.
     fn voice_note_on(&mut self, midi: MidiNote, sample_rate: f32) {
         let idx = self.allocate_voice_index(midi);
         self.age_counter = self.age_counter.saturating_add(1);
@@ -160,6 +182,7 @@ impl AudioChannel {
         self.voices[idx].note_on(midi, &self.params, sample_rate);
     }
 
+    /// Release the voice holding `midi`, if any, bypassing the arpeggiator.
     fn voice_note_off(&mut self, midi: MidiNote) {
         if let Some(idx) = self.slots.iter().position(|s| s.note == Some(midi)) {
             self.voices[idx].note_off();
@@ -167,6 +190,7 @@ impl AudioChannel {
         }
     }
 
+    /// Silence every voice at once and clear the arp list and voice ages.
     fn panic(&mut self) {
         #[cfg(feature = "arp")]
         self.arp.panic(&mut self.params.arp);
@@ -180,6 +204,8 @@ impl AudioChannel {
         self.age_counter = 0;
     }
 
+    /// Tick the arpeggiator, then render one sample: the unscaled sum of all
+    /// voices.
     fn process(&mut self, sample_rate: f32) -> f32 {
         #[cfg(feature = "arp")]
         if self.params.arp.enabled && self.params.arp.count > 0 {
@@ -214,13 +240,21 @@ fn sanitized(params: &SynthParams) -> SynthParams {
 /// This type has no I/O dependencies and is the intended embedding surface for
 /// game engines, WASM targets, and other non-CPAL consumers.
 pub struct SynthProcessor<const N: usize> {
+    /// The synthesis channels; channel 0 also owns the shared FX settings.
     channels: [AudioChannel; N],
+    /// Shared reverb, configured from channel 0's patch.
     reverb: Reverb,
+    /// Shared chorus, configured from channel 0's patch.
     chorus: Chorus,
+    /// Shared delay, configured from channel 0's patch.
     delay: Delay,
+    /// Drum voices, mixed in after voice normalization.
     drums: DrumMachine,
+    /// Output sample rate in Hz.
     sample_rate: f32,
+    /// Linear gain applied after the FX chain; always finite.
     master_gain: f32,
+    /// How each channel's voice sum is scaled.
     voice_normalization: VoiceNormalization,
     /// Trailing frames rendered while idle and silent; see [`SILENCE`].
     quiet_frames: u64,
@@ -257,7 +291,11 @@ impl<const N: usize> SynthProcessor<N> {
             master_gain: DEFAULT_MASTER_GAIN,
             voice_normalization: VoiceNormalization::default(),
             quiet_frames: 0,
-            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // a few seconds
+            #[expect(
+                clippy::cast_possible_truncation,
+                clippy::cast_sign_loss,
+                reason = "a few seconds of frames; the cast saturates on bad sample rates"
+            )]
             sleep_after: (sample_rate * SLEEP_AFTER_SECONDS) as u64,
             asleep: false,
         }
@@ -326,17 +364,20 @@ impl<const N: usize> SynthProcessor<N> {
         self.voice_normalization = normalization;
     }
 
+    /// Push channel 0's reverb size and damping into the shared reverb.
     fn apply_reverb_params(&mut self) {
         let fx = &self.channels[0].params.fx;
         self.reverb.set_params(fx.reverb_size, fx.reverb_damping);
     }
 
+    /// Start `midi` on channel `ch`; unknown channels are ignored.
     fn note_on(&mut self, ch: ChannelNo, midi: MidiNote) {
         if let Some(channel) = self.channels.get_mut(ch.as_usize()) {
             channel.note_on(midi, self.sample_rate);
         }
     }
 
+    /// Release `midi` on channel `ch`; unknown channels are ignored.
     fn note_off(&mut self, ch: ChannelNo, midi: MidiNote) {
         if let Some(channel) = self.channels.get_mut(ch.as_usize()) {
             channel.note_off(midi);
@@ -356,37 +397,41 @@ impl<const N: usize> SynthProcessor<N> {
         self.quiet_frames = self.sleep_after;
     }
 
+    /// Load a sanitized copy of `patch` into channel `ch`; unknown channels
+    /// are ignored. Channel 0's patch also reconfigures the shared reverb.
+    fn load_patch(&mut self, ch: ChannelNo, patch: &SynthParams) {
+        if let Some(channel) = self.channels.get_mut(ch.as_usize()) {
+            channel.params = sanitized(patch);
+        }
+        if ch == ChannelNo::DEFAULT {
+            self.apply_reverb_params();
+        }
+    }
+
+    /// Set one parameter of channel `ch`'s patch; unknown channels are
+    /// ignored. Reverb parameters on channel 0 reconfigure the shared reverb.
+    fn set_param(&mut self, ch: ChannelNo, param: Param, value: f32) {
+        if let Some(channel) = self.channels.get_mut(ch.as_usize()) {
+            param.set(&mut channel.params, value);
+        }
+        if ch == ChannelNo::DEFAULT && matches!(param, Param::ReverbSize | Param::ReverbDamping) {
+            self.apply_reverb_params();
+        }
+    }
+
+    /// Apply `events` in order, before the next rendered frame.
     pub(crate) fn apply_events(&mut self, events: &[AudioEvent]) {
         for event in events {
             match event {
                 AudioEvent::NoteOn(midi) => self.note_on(ChannelNo::DEFAULT, *midi),
                 AudioEvent::NoteOff(midi) => self.note_off(ChannelNo::DEFAULT, *midi),
                 AudioEvent::Panic => self.panic(),
-                AudioEvent::LoadPatch(p) => {
-                    self.channels[0].params = sanitized(p);
-                    self.apply_reverb_params();
-                }
+                AudioEvent::LoadPatch(p) => self.load_patch(ChannelNo::DEFAULT, p),
                 AudioEvent::Drum(hit) => self.drums.trigger(*hit),
                 AudioEvent::NoteOnChannel(ch, midi) => self.note_on(*ch, *midi),
                 AudioEvent::NoteOffChannel(ch, midi) => self.note_off(*ch, *midi),
-                AudioEvent::LoadPatchChannel(ch, p) => {
-                    if let Some(channel) = self.channels.get_mut(ch.as_usize()) {
-                        channel.params = sanitized(p);
-                    }
-                    if *ch == ChannelNo::DEFAULT {
-                        self.apply_reverb_params();
-                    }
-                }
-                AudioEvent::SetParam(ch, param, value) => {
-                    if let Some(channel) = self.channels.get_mut(ch.as_usize()) {
-                        param.set(&mut channel.params, *value);
-                    }
-                    if *ch == ChannelNo::DEFAULT
-                        && matches!(param, Param::ReverbSize | Param::ReverbDamping)
-                    {
-                        self.apply_reverb_params();
-                    }
-                }
+                AudioEvent::LoadPatchChannel(ch, p) => self.load_patch(*ch, p),
+                AudioEvent::SetParam(ch, param, value) => self.set_param(*ch, *param, *value),
                 #[cfg(feature = "arp")]
                 AudioEvent::ArpSetNotes(ch, notes, count) => {
                     if let Some(channel) = self.channels.get_mut(ch.as_usize()) {
@@ -448,19 +493,10 @@ impl<const N: usize> SynthProcessor<N> {
         );
         self.apply_events(events);
 
-        if self.quiet_frames >= self.sleep_after && self.is_idle() {
-            if !self.asleep {
-                // The tails are inaudible; drop them so waking up starts
-                // from clean FX state.
-                self.chorus.reset();
-                self.delay.reset();
-                self.reverb.reset();
-                self.asleep = true;
-            }
+        if self.sleep_if_quiet() {
             buf.fill(0.0);
             return;
         }
-        self.asleep = false;
 
         let sample_rate = self.sample_rate;
         let master_gain = self.master_gain;
@@ -511,8 +547,37 @@ impl<const N: usize> SynthProcessor<N> {
             }
         }
 
-        // Count quiet frames only while nothing new can start sounding.
-        let frames = (buf.len() / hw_channels) as u64;
+        self.count_quiet_frames(quiet_run, (buf.len() / hw_channels) as u64);
+    }
+
+    /// Put the FX chain to sleep once the processor is idle and has been quiet
+    /// for [`SLEEP_AFTER_SECONDS`]; wake it otherwise.
+    ///
+    /// Returns `true` while asleep: the caller writes silence and skips
+    /// rendering. Falling asleep clears the FX tails. Does not allocate.
+    fn sleep_if_quiet(&mut self) -> bool {
+        if self.quiet_frames < self.sleep_after || !self.is_idle() {
+            self.asleep = false;
+            return false;
+        }
+
+        if !self.asleep {
+            // The tails are inaudible; drop them so waking up starts
+            // from clean FX state.
+            self.chorus.reset();
+            self.delay.reset();
+            self.reverb.reset();
+            self.asleep = true;
+        }
+
+        true
+    }
+
+    /// Update [`Self::quiet_frames`] after rendering a block of `frames`
+    /// frames whose last `quiet_run` frames were silent.
+    ///
+    /// Counts quiet frames only while nothing new can start sounding.
+    fn count_quiet_frames(&mut self, quiet_run: u64, frames: u64) {
         self.quiet_frames = if !self.is_idle() {
             0
         } else if quiet_run == frames {
@@ -531,6 +596,7 @@ mod tests {
     const SR: f32 = 44100.0;
     const NOTE: MidiNote = MidiNote::MIDDLE_C;
 
+    /// A fresh processor at [`SR`] with the default channel count.
     fn make() -> SynthProcessor<NUM_CHANNELS> {
         SynthProcessor::new(SR)
     }
@@ -647,7 +713,6 @@ mod tests {
         let mut buf = vec![0.0_f32; 512];
         proc.process_block(&[AudioEvent::NoteOn(NOTE)], &mut buf, 2);
         // Left and right channels carry the same mono sample — exact bit equality intended.
-        #[allow(clippy::float_cmp)]
         for frame in buf.chunks(2) {
             assert_eq!(frame[0], frame[1], "stereo channels differ within a frame");
         }
@@ -935,7 +1000,11 @@ mod tests {
     fn note_then_silence(proc: &mut SynthProcessor<NUM_CHANNELS>, seconds: f32) -> Vec<f32> {
         let mut out = run(proc, &[wet(), AudioEvent::NoteOn(NOTE)], 4410);
         out.extend(run(proc, &[AudioEvent::NoteOff(NOTE)], 64));
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "a positive number of blocks well below usize::MAX"
+        )]
         for _ in 0..(seconds * SR / 64.0) as usize {
             out.extend(run(proc, &[], 64));
         }

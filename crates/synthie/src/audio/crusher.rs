@@ -5,7 +5,9 @@
 
 /// Per-voice bitcrusher combining bit depth reduction with sample rate decimation.
 pub struct Bitcrusher {
+    /// Last quantized sample, repeated until the decimation counter wraps.
     held_sample: f32,
+    /// Samples since `held_sample` was refreshed; wraps at the rate divider.
     counter: u32,
 }
 
@@ -41,7 +43,11 @@ impl Bitcrusher {
     pub fn process(&mut self, input: f32, bits: f32, rate: f32) -> f32 {
         debug_assert!(bits.is_finite() && bits >= 1.0, "bits out of range: {bits}");
         debug_assert!(rate.is_finite() && rate >= 1.0, "rate out of range: {rate}");
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "rate is in 1.0..=16.0 (debug-asserted); the cast saturates otherwise"
+        )]
         let divider = (rate.floor() as u32).max(1);
         // Fast path: exact pass-through at identity settings (default patch, no effect active).
         if bits >= 16.0 && divider == 1 {
@@ -55,12 +61,19 @@ impl Bitcrusher {
     }
 }
 
+/// Quantize `input` (-1.0..=1.0) to `bits` bits with a mid-tread quantizer.
+///
+/// `bits` is floored and clamped to 1..=16, giving `2^bits + 1` output levels
+/// that include exact zero.
 #[inline]
 fn crush(input: f32, bits: f32) -> f32 {
     // Mid-tread quantization: half = 2^(bits-1), step = 1/half.
     // Output has 2^bits + 1 representable levels (includes exact zero).
     // This is intentional — mid-tread avoids DC bias on DC-free audio signals.
-    #[allow(clippy::cast_possible_truncation)]
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "clamped to 1.0..=16.0 before the cast"
+    )]
     let n = bits.floor().clamp(1.0, 16.0) as i32;
     let levels = 2.0f32.powi(n);
     let half = levels * 0.5;
@@ -72,7 +85,6 @@ mod tests {
     use super::*;
 
     #[test]
-    #[allow(clippy::float_cmp)]
     fn exact_bypass_at_identity() {
         let mut c = Bitcrusher::default();
         // bits=16 + rate=1 must return input exactly (bitwise), not approximately.
@@ -99,7 +111,6 @@ mod tests {
     }
 
     #[test]
-    #[allow(clippy::float_cmp)]
     fn one_bit_sign_only() {
         let mut c = Bitcrusher::default();
         // At 1-bit: levels=2, half=1; crush = round(x * 1) / 1 = round(x)
@@ -118,9 +129,8 @@ mod tests {
         let mut c = Bitcrusher::default();
         // At 8-bit: levels=256, half=128; step size = 1/128
         let step = 1.0_f32 / 128.0;
-        for i in 0..=200 {
-            #[allow(clippy::cast_precision_loss)]
-            let x = (i as f32 / 100.0) - 1.0; // -1.0..=1.0
+        for i in 0..=200_u8 {
+            let x = (f32::from(i) / 100.0) - 1.0; // -1.0..=1.0
             let out = c.process(x, 8.0, 1.0);
             let remainder = (out / step) - (out / step).round();
             assert!(
@@ -131,7 +141,6 @@ mod tests {
     }
 
     #[test]
-    #[allow(clippy::float_cmp)]
     fn decimation_holds() {
         let mut c = Bitcrusher::default();
         // rate=4: counter starts at 0, updates on calls where counter==0,

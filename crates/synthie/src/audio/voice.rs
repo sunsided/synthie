@@ -103,6 +103,7 @@ pub struct Voice {
 }
 
 impl Default for Voice {
+    /// Same as [`Voice::new`].
     fn default() -> Self {
         Self::new()
     }
@@ -211,7 +212,10 @@ impl Voice {
     /// repeat. Returns the seconds since note-on or the last repeat, the
     /// slide's pitch offset and the pitch jump's offset, both in octaves.
     fn sfx_step(&mut self, sfx: &SfxParams, sample_rate: f32) -> (f32, f32, f32) {
-        #[allow(clippy::cast_precision_loss)] // exact for ~6 minutes, then coarser
+        #[expect(
+            clippy::cast_precision_loss,
+            reason = "exact for ~6 minutes of samples, then coarser, which is fine for SFX"
+        )]
         let mut t = self.sfx_samples as f32 / sample_rate;
         if sfx.repeat_rate > 0.0 && t * sfx.repeat_rate >= 1.0 {
             t = 0.0;
@@ -239,17 +243,50 @@ impl Voice {
             self.active = false;
         }
 
-        // --- Modulation bus: fill from all sources, then read once ---
+        let bus = self.modulation(params, sample_rate);
+        let sfx = &params.sfx;
+        let (t, slide_oct, jump_oct) = self.sfx_step(sfx, sample_rate);
 
+        // Glide (portamento)
+        let gc = self.glide_coeff;
+        self.current_freq = self.target_freq + (self.current_freq - self.target_freq) * gc;
+        let freq = self.current_freq;
+
+        if slid_below(freq, slide_oct, sfx.min_freq) {
+            self.env.reset();
+            self.active = false;
+            return 0.0;
+        }
+
+        // Pitch modulation (vibrato, pitch env, slide, jump, bend), kept
+        // below Nyquist so the oscillator's phase wraps at most once per sample.
+        let pitch_oct = bus.pitch * 0.1 + slide_oct + jump_oct + self.performance_step(sample_rate);
+        let final_freq = (freq * crate::math::powf(2.0_f32, pitch_oct)).min(sample_rate * 0.45);
+
+        // Pulse width modulation and sweep
+        let pw = (params.osc.pulse_width + sfx.pw_sweep * t + bus.pw * 0.4).clamp(0.05, 0.95);
+
+        let osc_out = self.oscillators(params, final_freq, pw, sample_rate);
+
+        // Bitcrusher (pre-filter)
+        let osc_out = self
+            .crusher
+            .process(osc_out, params.crusher.bits, params.crusher.rate);
+
+        self.amplify_and_filter(osc_out, &bus, params, sample_rate)
+    }
+
+    /// Advance both LFOs and the filter and pitch envelopes by one sample and
+    /// collect their contributions into a fresh [`ModBus`].
+    #[inline]
+    fn modulation(&mut self, params: &SynthParams, sample_rate: f32) -> ModBus {
         let mut bus = ModBus::default();
 
-        // LFO 1
         let lfo1 = self
             .lfo
             .next(params.lfo.lfo_rate, params.lfo.lfo_shape, sample_rate);
         bus.add_lfo(lfo1, params.lfo.lfo_depth, params.lfo.lfo_target);
 
-        // LFO 2
         let lfo2 = self
             .lfo2
             .next(params.lfo2.lfo_rate, params.lfo2.lfo_shape, sample_rate);
@@ -277,69 +314,71 @@ impl Voice {
         );
         bus.pitch += penv * params.pitch_env.depth * 10.0;
 
-        let sfx = &params.sfx;
-        let (t, slide_oct, jump_oct) = self.sfx_step(sfx, sample_rate);
+        bus
+    }
 
-        // Glide (portamento)
-        let gc = self.glide_coeff;
-        self.current_freq = self.target_freq + (self.current_freq - self.target_freq) * gc;
-        let freq = self.current_freq;
-
-        if slid_below(freq, slide_oct, sfx.min_freq) {
-            self.env.reset();
-            self.active = false;
-            return 0.0;
-        }
-
-        // Pitch modulation (vibrato, pitch env, slide, jump, bend), kept
-        // below Nyquist so the oscillator's phase wraps at most once per sample.
-        let pitch_oct = bus.pitch * 0.1 + slide_oct + jump_oct + self.performance_step(sample_rate);
-        let final_freq = (freq * crate::math::powf(2.0_f32, pitch_oct)).min(sample_rate * 0.45);
-
-        // Pulse width modulation and sweep
-        let pw = (params.osc.pulse_width + sfx.pw_sweep * t + bus.pw * 0.4).clamp(0.05, 0.95);
-
-        // Oscillator 1
+    /// Render one sample of oscillator 1 at `freq` Hz with pulse width `pw`
+    /// (0.05..=0.95), blended with oscillator 2 when its mix is above zero.
+    #[inline]
+    fn oscillators(&mut self, params: &SynthParams, freq: f32, pw: f32, sample_rate: f32) -> f32 {
         let osc_out = self.osc.next_sample(
-            final_freq,
+            freq,
             sample_rate,
             params.osc.waveform,
             pw,
             params.osc.noise_mix,
         );
 
-        // Oscillator 2 with optional ring modulation
-        let osc_out = if params.osc2.osc2_mix > 0.001 {
-            if params.osc2.hard_sync && self.osc.just_wrapped() {
-                self.osc2.reset();
-            }
-            let osc2_freq = detune_hz(
-                final_freq,
-                params.osc2.detune + params.osc2.semitones * 100.0,
-            )
-            .min(sample_rate * 0.45);
-            let secondary =
-                self.osc2
-                    .next_sample(osc2_freq, sample_rate, params.osc2.waveform, pw, 0.0);
-
-            let modulated = match params.osc2.ring_mod {
-                RingModMode::Off => secondary,
-                RingModMode::Osc2ByOsc1Sign => secondary * self.osc.phase_sign(),
-                RingModMode::Osc1ByOsc2Sign => osc_out * self.osc2.phase_sign(),
-                RingModMode::Analog => osc_out * secondary,
-            };
-
-            osc_out * (1.0 - params.osc2.osc2_mix) + modulated * params.osc2.osc2_mix
+        if params.osc2.osc2_mix > 0.001 {
+            self.mix_osc2(osc_out, params, freq, pw, sample_rate)
         } else {
             osc_out
+        }
+    }
+
+    /// Render oscillator 2 (hard-synced and ring-modulated as the patch asks)
+    /// and crossfade it with oscillator 1's `osc_out` by `osc2_mix`.
+    ///
+    /// `freq` is oscillator 1's final frequency in Hz; oscillator 2 is
+    /// detuned from it and kept below Nyquist.
+    #[inline]
+    fn mix_osc2(
+        &mut self,
+        osc_out: f32,
+        params: &SynthParams,
+        freq: f32,
+        pw: f32,
+        sample_rate: f32,
+    ) -> f32 {
+        if params.osc2.hard_sync && self.osc.just_wrapped() {
+            self.osc2.reset();
+        }
+        let osc2_freq = detune_hz(freq, params.osc2.detune + params.osc2.semitones * 100.0)
+            .min(sample_rate * 0.45);
+        let secondary =
+            self.osc2
+                .next_sample(osc2_freq, sample_rate, params.osc2.waveform, pw, 0.0);
+
+        let modulated = match params.osc2.ring_mod {
+            RingModMode::Off => secondary,
+            RingModMode::Osc2ByOsc1Sign => secondary * self.osc.phase_sign(),
+            RingModMode::Osc1ByOsc2Sign => osc_out * self.osc2.phase_sign(),
+            RingModMode::Analog => osc_out * secondary,
         };
 
-        // Bitcrusher (pre-filter)
-        let osc_out = self
-            .crusher
-            .process(osc_out, params.crusher.bits, params.crusher.rate);
+        osc_out * (1.0 - params.osc2.osc2_mix) + modulated * params.osc2.osc2_mix
+    }
 
-        // Amplitude envelope
+    /// Apply the amplitude envelope, the modulated filter, tremolo and the
+    /// patch volume to the oscillator signal `osc_out`.
+    #[inline]
+    fn amplify_and_filter(
+        &mut self,
+        osc_out: f32,
+        bus: &ModBus,
+        params: &SynthParams,
+        sample_rate: f32,
+    ) -> f32 {
         let env_val = self.env.process(
             params.env.attack,
             params.env.decay,
@@ -356,7 +395,6 @@ impl Voice {
         let cutoff_mod = (params.filter.cutoff * crate::math::powf(2.0_f32, bus.cutoff * 2.0))
             .clamp(20.0, 18000.0);
 
-        // Filter
         let filtered = self.filter.process(
             osc_out * env_val,
             params.filter.filter_mode,
@@ -401,15 +439,10 @@ mod tests {
         }
     }
 
-    #[test]
-    fn voice_hard_sync_resets_osc2_phase() {
-        // With hard sync, OSC2 resets to phase 0 each time OSC1 wraps.
-        // OSC2 (sawtooth) immediately after reset starts at phase ≈ 0, giving
-        // output ≈ -1.  This is observable even through the envelope and filter
-        // because OSC2 is the sole source (osc2_mix = 1.0) and the filter is
-        // transparent at low resonance.  Without sync the same OSC2 would be at
-        // an arbitrary phase after 5+ free cycles, frequently yielding positive
-        // values; with sync the output must be strongly negative at every wrap.
+    /// Two sawtooths with OSC2 a fifth up, hard-synced and mixed at 100 %,
+    /// through an instant full-sustain envelope and an open filter, so OSC2's
+    /// phase resets are directly visible in the output.
+    fn hard_sync_params() -> SynthParams {
         use crate::params::{EnvParams, FilterMode, FilterParams, GlobalParams};
         let mut params = SynthParams::default();
         params.osc.waveform = Waveform::Sawtooth;
@@ -435,7 +468,19 @@ mod tests {
             volume: 1.0,
             glide_time: 0.0,
         };
+        params
+    }
 
+    #[test]
+    fn voice_hard_sync_resets_osc2_phase() {
+        // With hard sync, OSC2 resets to phase 0 each time OSC1 wraps.
+        // OSC2 (sawtooth) immediately after reset starts at phase ≈ 0, giving
+        // output ≈ -1.  This is observable even through the envelope and filter
+        // because OSC2 is the sole source (osc2_mix = 1.0) and the filter is
+        // transparent at low resonance.  Without sync the same OSC2 would be at
+        // an arbitrary phase after 5+ free cycles, frequently yielding positive
+        // values; with sync the output must be strongly negative at every wrap.
+        let params = hard_sync_params();
         let mut voice = Voice::new();
         voice.note_on(MidiNote::A4, &params, 44100.0);
 
@@ -716,7 +761,6 @@ mod tests {
     }
 
     /// Like [`measured_hz`], with the voice bent by `semitones`.
-    #[allow(clippy::cast_precision_loss)] // under 50 000 crossings
     fn measured_bent_hz(params: &SynthParams, semitones: f32) -> f32 {
         let mut voice = Voice::new();
         voice.set_pitch_bend(semitones);
@@ -726,7 +770,7 @@ mod tests {
             voice.process(params, 44100.0);
         }
         let mut prev = voice.process(params, 44100.0);
-        let mut crossings = 0;
+        let mut crossings: u16 = 0;
         for _ in 0..44100 {
             let s = voice.process(params, 44100.0);
             if prev < 0.0 && s >= 0.0 {
@@ -734,7 +778,7 @@ mod tests {
             }
             prev = s;
         }
-        crossings as f32
+        f32::from(crossings)
     }
 
     #[test]
@@ -842,7 +886,11 @@ mod tests {
     }
 
     /// Render `seconds` of A4 with `params`.
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "test renders last a few seconds"
+    )]
     fn render(params: &SynthParams, seconds: f32) -> Vec<f32> {
         let mut voice = Voice::new();
         voice.note_on(MidiNote::A4, params, 44100.0);
@@ -852,10 +900,11 @@ mod tests {
     }
 
     /// Pitch in Hz of `samples[from..to]` (seconds), from upward zero crossings.
-    #[allow(
+    #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
-        clippy::cast_precision_loss
+        clippy::cast_precision_loss,
+        reason = "indices and crossing counts of a few seconds at 44.1 kHz are exact"
     )]
     fn hz_between(samples: &[f32], from: f32, to: f32) -> f32 {
         let window = &samples[(from * 44100.0) as usize..(to * 44100.0) as usize];
@@ -933,7 +982,10 @@ mod tests {
     }
 
     #[test]
-    #[allow(clippy::cast_precision_loss)]
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "sample counts below 10^5 are exact in f32"
+    )]
     fn pw_sweep_moves_the_duty_cycle_and_stops_at_the_limit() {
         let mut p = sfx_base();
         p.osc.waveform = Waveform::Pulse;

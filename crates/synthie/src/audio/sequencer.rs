@@ -96,7 +96,9 @@ impl<S: Sequencer + ?Sized> Sequencer for Box<S> {
 /// the frames the sequencer asks for, and carries the frames left until the
 /// next tick over to the following call.
 pub struct SequencedProcessor<const N: usize, S> {
+    /// The wrapped processor that renders audio and applies events.
     processor: SynthProcessor<N>,
+    /// The sequencer asked for events at each tick.
     sequencer: S,
     /// Frames left until the sequencer's next tick; 0 → tick at the next
     /// rendered frame.
@@ -213,6 +215,7 @@ mod tests {
     /// A little song on awkward frame boundaries: notes on every channel,
     /// drums, and note-offs, stepping a prime number of frames.
     struct Song {
+        /// Ticks played so far; selects channel, note and drum.
         step: usize,
     }
 
@@ -221,8 +224,7 @@ mod tests {
             const NOTES: [u8; 8] = [48, 55, 60, 64, 67, 72, 64, 60];
             let step = self.step;
             self.step += 1;
-            #[allow(clippy::cast_possible_truncation)]
-            let ch = ChannelNo((step % N) as u8);
+            let ch = ChannelNo(u8::try_from(step % N).expect("N fits in u8"));
             let note = MidiNote(NOTES[step % NOTES.len()]);
             if step.is_multiple_of(2) {
                 out.push(AudioEvent::NoteOnChannel(ch, note));
@@ -234,14 +236,14 @@ mod tests {
         }
     }
 
+    /// A processor with a patch loaded on each channel, driven by a fresh [`Song`].
     fn sequenced() -> SequencedProcessor<N, Song> {
         let mut processor = SynthProcessor::<N>::new(SR);
         let patches = default_patches();
-        #[allow(clippy::cast_possible_truncation)]
         let loads: Vec<_> = (0..N)
             .map(|i| {
                 AudioEvent::LoadPatchChannel(
-                    ChannelNo(i as u8),
+                    ChannelNo(u8::try_from(i).expect("N fits in u8")),
                     Box::new(patches[i * 3 % patches.len()].params.clone()),
                 )
             })

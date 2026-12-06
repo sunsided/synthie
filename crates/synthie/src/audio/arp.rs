@@ -113,6 +113,10 @@ impl Arpeggiator {
         result
     }
 
+    /// Move `step` to the next note index according to `params.mode`.
+    ///
+    /// `count` is the number of active notes, already clamped to 1..=4 by
+    /// [`Self::tick`]; the resulting `step` is always `< count`.
     fn advance_step(&mut self, count: u8, params: &ArpParams) {
         // count is already clamped to 1..=4 by tick().
         debug_assert!(count > 0 && count <= 4);
@@ -122,15 +126,17 @@ impl Arpeggiator {
             ArpMode::UpDown => self.advance_step_updown(count),
             ArpMode::Random => {
                 self.tick_lfsr();
-                // Safe: result is always < count (<=4), fits in u8.
-                #[allow(clippy::cast_possible_truncation)]
-                {
-                    self.step = (self.lfsr % u32::from(count)) as u8;
-                }
+                // The remainder is always < count (<= 4), so the fallback never fires.
+                self.step = u8::try_from(self.lfsr % u32::from(count)).unwrap_or(0);
             }
         }
     }
 
+    /// Advance `step` in `UpDown` mode, bouncing at both ends without
+    /// repeating the end notes.
+    ///
+    /// `count` is the number of active notes (1..=4); flips `direction` at the
+    /// top and bottom of the list.
     fn advance_step_updown(&mut self, count: u8) {
         if count <= 1 {
             self.step = 0;
@@ -152,6 +158,7 @@ impl Arpeggiator {
         }
     }
 
+    /// Advance the 32-bit Galois LFSR used by `Random` mode by one step.
     fn tick_lfsr(&mut self) {
         let bit = self.lfsr & 1;
         self.lfsr >>= 1;
@@ -199,13 +206,10 @@ impl Arpeggiator {
 
     /// Replace the arp list with `notes` (up to 4 entries) and reset playback state.
     pub fn set_notes(&mut self, params: &mut ArpParams, notes: &[MidiNote]) {
-        let n = notes.len().min(4);
+        let count = u8::try_from(notes.len()).unwrap_or(u8::MAX).min(4);
+        let n = usize::from(count);
         params.notes[..n].copy_from_slice(&notes[..n]);
-        // Safe: n is bounded by 4, which fits in u8.
-        #[allow(clippy::cast_possible_truncation)]
-        {
-            params.count = n as u8;
-        }
+        params.count = count;
         self.step = 0;
         self.direction = 0;
         self.phase = 0.0;
@@ -236,9 +240,7 @@ mod tests {
 
     /// Helper: Up mode params with rate = SR (1 step per sample, simplifies assertions).
     fn up_params(notes: &[u8]) -> ArpParams {
-        // Safe: notes.len().min(4) is always <= 4, which fits in u8.
-        #[allow(clippy::cast_possible_truncation)]
-        let count = notes.len().min(4) as u8;
+        let count = u8::try_from(notes.len().min(4)).expect("at most 4 notes");
         let mut note_arr = ArpParams::default().notes;
         for (i, &n) in notes.iter().enumerate().take(4) {
             note_arr[i] = MidiNote(n);

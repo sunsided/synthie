@@ -9,8 +9,12 @@ pub(crate) const MAX_DELAY_MS: f32 = 2000.0;
 
 /// Single-tap feedback delay line.
 pub struct Delay {
+    /// Ring buffer holding input plus feedback, sized for [`MAX_DELAY_MS`] at
+    /// the construction sample rate. Never empty.
     buf: Vec<f32>,
+    /// Index in `buf` the next sample is written to; always `< buf.len()`.
     write_idx: usize,
+    /// Sample rate in Hz used to convert `time_ms` into samples.
     sample_rate: f32,
 }
 
@@ -20,7 +24,11 @@ impl Delay {
     /// Buffer length = `ceil(MAX_DELAY_MS` / 1000 * `sample_rate)` samples.
     #[must_use]
     pub fn new(sample_rate: f32) -> Self {
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "positive, ceil'd buffer length of under 10^6 samples fits usize"
+        )]
         let len = ((MAX_DELAY_MS / 1000.0) * sample_rate).ceil() as usize;
         Self {
             buf: vec![0.0; len.max(1)],
@@ -44,7 +52,11 @@ impl Delay {
         }
 
         let buf_len = self.buf.len();
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "saturating cast; the result is clamped to 1..=buf_len right after"
+        )]
         let delay_samples =
             ((params.time_ms / 1000.0 * self.sample_rate).round() as usize).clamp(1, buf_len);
         let feedback = params.feedback.clamp(0.0, 0.999);
@@ -63,6 +75,7 @@ impl Delay {
 mod tests {
     use super::*;
 
+    /// Build delay params: `time_ms` in ms, `feedback` and `mix` in 0.0..=1.0.
     fn params(time_ms: f32, feedback: f32, mix: f32) -> DelayParams {
         DelayParams {
             time_ms,
@@ -72,7 +85,6 @@ mod tests {
     }
 
     #[test]
-    #[allow(clippy::float_cmp)]
     fn bypass_at_zero_mix() {
         let mut d = Delay::new(44100.0);
         let p = params(100.0, 0.5, 0.0);
@@ -85,7 +97,11 @@ mod tests {
     fn delayed_signal_appears_at_correct_offset() {
         let sr = 44100.0_f32;
         let time_ms = 10.0_f32;
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "10 ms at 44.1 kHz is 441 samples"
+        )]
         let delay_samples = (time_ms / 1000.0 * sr).round() as usize; // 441
 
         let mut d = Delay::new(sr);

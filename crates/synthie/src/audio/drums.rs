@@ -230,7 +230,10 @@ impl HatVoice {
     }
 
     /// Advance the LFSR one step and map the value to the -1.0..1.0 range.
-    #[allow(clippy::cast_precision_loss)]
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "noise only needs ~24 bits of the 32-bit LFSR value"
+    )]
     fn tick_lfsr(&mut self) -> f32 {
         let bit = self.noise_lfsr & 1;
         self.noise_lfsr >>= 1;
@@ -294,7 +297,10 @@ struct Lfsr(u32);
 
 impl Lfsr {
     /// Advance one step and map the state to -1.0..1.0.
-    #[allow(clippy::cast_precision_loss)]
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "noise only needs ~24 bits of the 32-bit LFSR value"
+    )]
     fn next(&mut self) -> f32 {
         let bit = self.0 & 1;
         self.0 >>= 1;
@@ -308,12 +314,18 @@ impl Lfsr {
 /// One-pole high-pass filter.
 #[derive(Default)]
 struct OnePoleHpf {
+    /// Filter coefficient in 0.0..1.0 from [`hpf_alpha`]; `0.0` (silence)
+    /// until the owning voice sets it.
     alpha: f32,
+    /// Previous input sample.
     prev_in: f32,
+    /// Previous output sample.
     prev_out: f32,
 }
 
 impl OnePoleHpf {
+    /// Filter one sample.
+    #[inline]
     fn process(&mut self, x: f32) -> f32 {
         let y = self.alpha * (self.prev_out + x - self.prev_in);
         self.prev_in = x;
@@ -321,6 +333,7 @@ impl OnePoleHpf {
         y
     }
 
+    /// Clear the filter memory, keeping the coefficient.
     fn reset(&mut self) {
         self.prev_in = 0.0;
         self.prev_out = 0.0;
@@ -330,18 +343,30 @@ impl OnePoleHpf {
 /// Snare: a short decaying tone body around 190 Hz plus a high-passed noise
 /// rattle that lingers slightly longer.
 struct SnareVoice {
+    /// Body oscillator phase in normalized 0.0..1.0 units.
     phase: f32,
+    /// Current body frequency in Hz, gliding from [`SNARE_BODY_START_HZ`] to
+    /// [`SNARE_BODY_END_HZ`].
     pitch: f32,
+    /// Body (tone) envelope amplitude, 0.0..=1.0; `0.0` when silent.
     body_amp: f32,
+    /// Rattle (noise) envelope amplitude, 0.0..=1.0; `0.0` when silent.
     noise_amp: f32,
+    /// Per-sample pitch glide multiplier.
     pitch_coeff: f32,
+    /// Per-sample body amplitude decay multiplier.
     body_coeff: f32,
+    /// Per-sample rattle amplitude decay multiplier.
     noise_coeff: f32,
+    /// Noise source of the rattle.
     noise: Lfsr,
+    /// High-pass that thins out the rattle at [`SNARE_NOISE_HPF_HZ`].
     hpf: OnePoleHpf,
 }
 
 impl Default for SnareVoice {
+    /// A silent snare with neutral coefficients; call
+    /// [`SnareVoice::update_coefficients`] before use.
     fn default() -> Self {
         Self {
             phase: 0.0,
@@ -358,6 +383,7 @@ impl Default for SnareVoice {
 }
 
 impl SnareVoice {
+    /// Start a new hit: restart the body sweep and both envelopes.
     fn trigger(&mut self) {
         self.phase = 0.0;
         self.pitch = SNARE_BODY_START_HZ;
@@ -365,12 +391,14 @@ impl SnareVoice {
         self.noise_amp = 1.0;
     }
 
+    /// Silence the snare at once and clear the rattle filter.
     fn panic(&mut self) {
         self.body_amp = 0.0;
         self.noise_amp = 0.0;
         self.hpf.reset();
     }
 
+    /// Recompute the decay and filter coefficients for `sample_rate` in Hz.
     fn update_coefficients(&mut self, sample_rate: f32) {
         self.pitch_coeff = decay_coeff(SNARE_BODY_PITCH_DECAY_SECONDS, sample_rate);
         self.body_coeff = decay_coeff(SNARE_BODY_DECAY_SECONDS, sample_rate);
@@ -378,10 +406,12 @@ impl SnareVoice {
         self.hpf.alpha = hpf_alpha(SNARE_NOISE_HPF_HZ, sample_rate);
     }
 
+    /// Whether the body or the rattle is still sounding.
     fn is_active(&self) -> bool {
         self.body_amp > 0.0 || self.noise_amp > 0.0
     }
 
+    /// Render one snare sample at `sample_rate` Hz.
     fn process(&mut self, sample_rate: f32) -> f32 {
         if !self.is_active() {
             return 0.0;
@@ -412,8 +442,11 @@ impl SnareVoice {
 /// wobbled by a slow triangle, so the wash shimmers instead of hissing
 /// statically.
 struct CrashVoice {
+    /// Envelope amplitude, 0.0..=1.0; `0.0` when silent.
     amp: f32,
+    /// Per-sample amplitude decay multiplier.
     amp_coeff: f32,
+    /// Noise source sampled at the shimmering noise clock.
     noise: Lfsr,
     /// Fraction of a noise-clock tick owed.
     clock_acc: f32,
@@ -421,10 +454,13 @@ struct CrashVoice {
     held: f32,
     /// Shimmer LFO phase in 0.0..1.0.
     shimmer_phase: f32,
+    /// High-pass at [`CRASH_HPF_HZ`] that keeps the wash airy.
     hpf: OnePoleHpf,
 }
 
 impl Default for CrashVoice {
+    /// A silent crash with neutral coefficients; call
+    /// [`CrashVoice::update_coefficients`] before use.
     fn default() -> Self {
         Self {
             amp: 0.0,
@@ -439,21 +475,25 @@ impl Default for CrashVoice {
 }
 
 impl CrashVoice {
+    /// Start a new hit at full level with the shimmer restarted.
     fn trigger(&mut self) {
         self.amp = 1.0;
         self.shimmer_phase = 0.0;
     }
 
+    /// Silence the crash at once and clear its filter.
     fn panic(&mut self) {
         self.amp = 0.0;
         self.hpf.reset();
     }
 
+    /// Recompute the decay and filter coefficients for `sample_rate` in Hz.
     fn update_coefficients(&mut self, sample_rate: f32) {
         self.amp_coeff = decay_coeff(CRASH_DECAY_SECONDS, sample_rate);
         self.hpf.alpha = hpf_alpha(CRASH_HPF_HZ, sample_rate);
     }
 
+    /// Render one crash sample at `sample_rate` Hz.
     fn process(&mut self, sample_rate: f32) -> f32 {
         if self.amp <= 0.0 {
             return 0.0;
@@ -486,15 +526,23 @@ impl CrashVoice {
 /// Monophonic, so a fast fill chokes the previous tom like a real kit would
 /// not, but like most drum machines do.
 struct TomVoice {
+    /// Oscillator phase in normalized 0.0..1.0 units.
     phase: f32,
+    /// Envelope amplitude, 0.0..=1.0; `0.0` when silent.
     amp: f32,
+    /// Current oscillator frequency in Hz, gliding down towards `end_hz`.
     pitch: f32,
+    /// Frequency the sweep settles at in Hz; set per hit.
     end_hz: f32,
+    /// Per-sample pitch glide multiplier.
     pitch_coeff: f32,
+    /// Per-sample amplitude decay multiplier.
     amp_coeff: f32,
 }
 
 impl Default for TomVoice {
+    /// A silent mid tom with neutral coefficients; call
+    /// [`TomVoice::update_coefficients`] before use.
     fn default() -> Self {
         Self {
             phase: 0.0,
@@ -508,6 +556,8 @@ impl Default for TomVoice {
 }
 
 impl TomVoice {
+    /// Start a new hit sweeping down to `end_hz` Hz from
+    /// `end_hz * TOM_SWEEP_RATIO`.
     fn trigger(&mut self, end_hz: f32) {
         self.phase = 0.0;
         self.amp = 1.0;
@@ -515,15 +565,18 @@ impl TomVoice {
         self.pitch = end_hz * TOM_SWEEP_RATIO;
     }
 
+    /// Silence the tom at once.
     fn panic(&mut self) {
         self.amp = 0.0;
     }
 
+    /// Recompute the decay coefficients for `sample_rate` in Hz.
     fn update_coefficients(&mut self, sample_rate: f32) {
         self.pitch_coeff = decay_coeff(TOM_PITCH_DECAY_SECONDS, sample_rate);
         self.amp_coeff = decay_coeff(TOM_AMP_DECAY_SECONDS, sample_rate);
     }
 
+    /// Render one tom sample at `sample_rate` Hz.
     fn process(&mut self, sample_rate: f32) -> f32 {
         if self.amp <= 0.0 {
             return 0.0;
@@ -550,14 +603,21 @@ struct ClapVoice {
     elapsed: Option<u32>,
     /// Spacing between bursts in samples.
     spacing: u32,
+    /// Envelope amplitude, 0.0..=1.0; reset to `1.0` at each burst.
     amp: f32,
+    /// Per-sample amplitude decay multiplier during the bursts.
     burst_coeff: f32,
+    /// Per-sample amplitude decay multiplier of the tail after the bursts.
     tail_coeff: f32,
+    /// Noise source fed into the band-pass.
     noise: Lfsr,
-    /// Band-pass (TPT state-variable filter) coefficients and state.
+    /// Band-pass (TPT state-variable filter) frequency warp `tan(pi * fc / sr)`.
     svf_g: f32,
+    /// Band-pass damping `1 / Q`, from [`CLAP_BPF_Q`].
     svf_k: f32,
+    /// Band-pass first integrator state.
     svf_ic1: f32,
+    /// Band-pass second integrator state.
     svf_ic2: f32,
     /// Output gain: [`CLAP_LEVEL`] corrected for the sample rate (white noise
     /// spreads its power over `0..sr/2`, so a fixed band carries more of it at
@@ -566,6 +626,8 @@ struct ClapVoice {
 }
 
 impl Default for ClapVoice {
+    /// A silent clap with neutral coefficients; call
+    /// [`ClapVoice::update_coefficients`] before use.
     fn default() -> Self {
         Self {
             elapsed: None,
@@ -584,10 +646,12 @@ impl Default for ClapVoice {
 }
 
 impl ClapVoice {
+    /// Start a new clap from the first burst.
     fn trigger(&mut self) {
         self.elapsed = Some(0);
     }
 
+    /// Silence the clap at once and clear the band-pass.
     fn panic(&mut self) {
         self.elapsed = None;
         self.amp = 0.0;
@@ -595,7 +659,9 @@ impl ClapVoice {
         self.svf_ic2 = 0.0;
     }
 
-    #[allow(
+    /// Recompute burst spacing, decays, band-pass and gain for `sample_rate`
+    /// in Hz.
+    #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
         reason = "spacing is a small positive sample count"
@@ -611,6 +677,7 @@ impl ClapVoice {
         self.gain = CLAP_LEVEL * crate::math::sqrtf(sample_rate / 44_100.0);
     }
 
+    /// Render one clap sample.
     fn process(&mut self) -> f32 {
         let Some(elapsed) = self.elapsed else {
             return 0.0;
@@ -649,11 +716,17 @@ impl ClapVoice {
 
 /// Drum one-shot synth, mixed as a parallel engine.
 pub struct DrumMachine {
+    /// Kick drum voice.
     kick: KickVoice,
+    /// Snare drum voice.
     snare: SnareVoice,
+    /// Shared closed/open hi-hat voice; each choke the other.
     hats: HatVoice,
+    /// Crash cymbal voice.
     crash: CrashVoice,
+    /// Shared low/mid/high tom voice; a new tom chokes the previous one.
     tom: TomVoice,
+    /// Hand clap voice.
     clap: ClapVoice,
     /// Velocity of the last hit of each voice, in mixing order: kick,
     /// snare, hats, crash, tom, clap.
@@ -764,7 +837,11 @@ mod tests {
     use super::*;
 
     /// Render `hit` until the machine goes idle; returns the samples.
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "10 s of frames at a test sample rate fits usize"
+    )]
     fn render(hit: DrumHit, sample_rate: f32) -> Vec<f32> {
         let mut machine = DrumMachine::new(sample_rate);
         machine.trigger(hit);
@@ -777,11 +854,16 @@ mod tests {
         out
     }
 
+    /// Largest absolute sample value; `0.0` for an empty slice.
     fn peak(samples: &[f32]) -> f32 {
         samples.iter().fold(0.0, |m, s| m.max(s.abs()))
     }
 
-    #[allow(clippy::cast_precision_loss)]
+    /// Root-mean-square level of `samples`; `NaN` for an empty slice.
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "test renders are a few seconds long, well below 2^24 samples"
+    )]
     fn rms(samples: &[f32]) -> f32 {
         (samples.iter().map(|s| s * s).sum::<f32>() / samples.len() as f32).sqrt()
     }
@@ -801,7 +883,11 @@ mod tests {
 
     /// The kick anchors the kit; nothing else should be louder over its first
     /// 100 ms, and the snare must cut through the hats on the backbeat.
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "100 ms at 44.1 kHz is 4410 samples"
+    )]
     #[test]
     fn levels_sit_around_the_kick() {
         const SR: f32 = 44_100.0;
@@ -822,7 +908,10 @@ mod tests {
         assert!(level(DrumHit::Snare) > level(DrumHit::HiHatClosed));
     }
 
-    #[allow(clippy::cast_precision_loss)]
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "sample index of a 2.5 s tail is far below 2^24"
+    )]
     #[test]
     fn the_crash_rings_for_about_two_seconds() {
         const SR: f32 = 44_100.0;
