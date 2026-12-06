@@ -20,8 +20,11 @@ jobs:
   ci:
     name: CI
     uses: ./.github/workflows/ci.yml # zizmor: ignore[self-repository]
+    # A called workflow gets at most these; ci.yml's coverage job uploads to
+    # Codecov with OIDC and needs id-token: write.
     permissions:
       contents: read
+      id-token: write
 
   build:
     name: Build npm package
