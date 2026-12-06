@@ -36,55 +36,78 @@ const CHANNELS: usize = 8;
 /// Bars in the song.
 const BARS: usize = 76;
 
-// ─── Melody and bass ─────────────────────────────────────────────────────────
-
+/// A silent bar.
 const REST: &str = ". . . . . . . . . . . . . . . .";
 /// Releases a note held over from the previous bar.
 const OFF: &str = "- . . . . . . . . . . . . . . .";
 
 /// The Lazy Jones hook: a Bbm arpeggio twice, then Eb and F.
 const HOOK_LEAD_1: &str = ". Bb3 C#4 Eb4 F4 - . . . Bb3 C#4 Eb4 F4 F#4 F4 C#4";
+/// Second bar of the hook: down to Eb, then resolving on Bb.
 const HOOK_LEAD_2: &str = "Eb4 - . . C#4 - F4 Bb3 - . . . . . . .";
 
 /// Octave-jumping bass under the hook, following the chords.
 const HOOK_BASS_1: &str = "Bb1 Bb2 Bb1 Bb2 Bb1 Bb2 Bb1 Bb2 Bb1 Bb2 Bb1 Bb2 Bb1 Bb2 Bb1 Bb2";
+/// Second bass bar under the hook: Eb, F, then back to Bb.
 const HOOK_BASS_2: &str = "Eb2 Eb3 Eb2 Eb3 F2 F3 F2 F3 Bb1 Bb2 Bb1 Bb2 Bb1 Bb2 Bb1 Bb2";
 
 /// The intro ostinato, upper octave first, against [`COUNTER`].
 const OSTINATO: &str = "Bb2 Bb1 Bb2 Bb1 Bb2 Bb1 Bb2 Bb1 Bb2 Bb1 Bb2 Bb1 Bb2 Bb1 Bb2 Bb1";
+/// Counter line to [`OSTINATO`]: the hook bass, lower octave first.
 const COUNTER: &str = HOOK_BASS_1;
 
+/// Octave-jumping Bb sub-bass of the intro and the pedal build.
 const SUB: &str = "Bb0 Bb1 Bb0 Bb1 Bb0 Bb1 Bb0 Bb1 Bb0 Bb1 Bb0 Bb1 Bb0 Bb1 Bb0 Bb1";
 /// Breakdown sub-bass: G pushing into Bb.
 const SUB_G: &str = "G1 G1 Bb1 Bb1 Bb1 Bb1 Bb1 Bb1 G1 G1 Bb1 Bb1 Bb1 Bb1 Bb1 Bb1";
+/// Last breakdown sub-bass bar: [`SUB_G`] cut off halfway.
 const SUB_G_END: &str = "G1 G1 Bb1 Bb1 Bb1 Bb1 Bb1 Bb1 - . . . . . . .";
+/// Bb pedal tone on every sixteenth, for the build in bars 41-51.
 const PEDAL: &str = "Bb0 Bb0 Bb0 Bb0 Bb0 Bb0 Bb0 Bb0 Bb0 Bb0 Bb0 Bb0 Bb0 Bb0 Bb0 Bb0";
 
 /// The breakdown riff.
 const STAB_1: &str = "G2 F#2 - . . . . . G2 F#2 - . . . . .";
+/// Second riff bar, ending on a D-C turn.
 const STAB_2: &str = "G2 F#2 - . . . . . G2 F#2 D2 C2 - . . .";
 
-// ─── Drums ───────────────────────────────────────────────────────────────────
-
+/// Kick on every eighth (`k` kick, `s` snare, `h` closed hat, `x` clap, `c` crash).
 const KICK_8THS: &str = "k . k . k . k . k . k . k . k .";
+/// Eighth kicks for the first half bar, then silence.
 const KICK_HALF: &str = "k . k . k . k . . . . . . . . .";
+/// The intro groove: eighth kicks, claps on the backbeat, off-beat hats.
 const GROOVE: &str = "k . k h k+x . k . k . k h k+x . k .";
+/// Kick drops out: only the hats and claps of [`GROOVE`].
 const BREAK: &str = ". . . h x . . . . . . h x . . .";
+/// Sixteenth kick roll into the hook.
 const KICK_ROLL: &str = "k k k k+h k+x k k k k k k k+h k+x k k k";
+/// A single crash on the one.
 const CRASH: &str = "c . . . . . . . . . . . . . . .";
+/// Eighth kicks with a crash on the one.
 const CRASH_KICKS: &str = "k+c . k . k . k . k . k . k . k .";
 
+/// Snare build, first bar: a syncopated snare figure alone.
 const SNARE_1: &str = ". . s s . . s . . . s s . . s .";
+/// Snare build, second bar: denser snares into the next bar.
 const SNARE_2: &str = ". . s s . . s . . s s s . s s s";
+/// Build stage two: [`SNARE_1`] with the kick back in.
 const KICK_SNARE_1: &str = "k . k+s s k . k+s . k . k+s s k . k+s .";
+/// Build stage two: [`SNARE_2`] with the kick back in.
 const KICK_SNARE_2: &str = "k . k+s s k . k+s . k s k+s s k s k+s s";
+/// Build stage three: kick and snare with hats filling the gaps.
 const HATS_1: &str = "k h k+s s+h k h k+s h k h k+s s+h k h k+s h";
+/// Build stage three, second bar: more snare-plus-hat hits.
 const HATS_2: &str = "k h k+s s+h k h k+s h k s+h k+s s+h k s+h k+s s+h";
+/// Last bar of stage three: a kick-snare-hat fill.
 const HATS_FILL: &str = "k h k+s s+h k h k+s h k s+h k+s k+s+h k k+s+h k+s k+s+h";
+/// Build peak: hats on every sixteenth.
 const SIXTEENTHS_1: &str = "k+h h k+s+h s+h k+h h k+s+h h k+h h k+s+h s+h k+h h k+s+h h";
+/// Build peak, second bar: sixteenth hats with extra snares.
 const SIXTEENTHS_2: &str = "k+h h k+s+h s+h k+h h k+s+h h k+h s+h k+s+h s+h k+h s+h k+s+h s+h";
+/// Breakdown beat: kick on every eighth, hats on every sixteenth, claps on the backbeat.
 const RIFF_BEAT: &str = "k+h h k+h h k+h+x h k+h h k+h h k+h h k+h+x h k+h h";
+/// Sparse kick pattern under the Bb pedal.
 const PEDAL_BEAT: &str = "k . . k+h k . . . k . . k+h k . . .";
+/// [`PEDAL_BEAT`] with a crash on the one.
 const PEDAL_CRASH: &str = "k+c . . k+h k . . . k . . k+h k . . .";
 
 /// The hook's drums: silence, a crash, then a 16-bar snare build.
@@ -110,8 +133,6 @@ const HOOK_DRUMS: [(usize, &str); 19] = [
     (1, SIXTEENTHS_2),
 ];
 
-// ─── Arrangement ─────────────────────────────────────────────────────────────
-
 /// Join `(bars, pattern)` sections into one lane; checks the length.
 fn lane(sections: &[(usize, &str)]) -> String {
     let bars: usize = sections.iter().map(|&(n, _)| n).sum();
@@ -130,6 +151,7 @@ fn phrase(pairs: usize, first: &'static str, second: &'static str) -> Vec<(usize
         .collect()
 }
 
+/// The lead lane: the Lazy Jones hook in the two hook sections.
 fn lead() -> String {
     let mut s = vec![(12, REST)];
     s.extend(phrase(10, HOOK_LEAD_1, HOOK_LEAD_2));
@@ -139,6 +161,7 @@ fn lead() -> String {
     lane(&s)
 }
 
+/// The bass lane: the intro ostinato and the hook bass.
 fn bass() -> String {
     let mut s = vec![(5, REST), (7, OSTINATO)];
     s.extend(phrase(10, HOOK_BASS_1, HOOK_BASS_2));
@@ -148,6 +171,7 @@ fn bass() -> String {
     lane(&s)
 }
 
+/// The counter-line lane: [`COUNTER`] against the ostinato in both intros.
 fn counter() -> String {
     lane(&[
         (7, REST),
@@ -160,6 +184,7 @@ fn counter() -> String {
     ])
 }
 
+/// The sub-bass lane: Bb octaves, then the G/Bb breakdown figure.
 fn sub() -> String {
     lane(&[
         (1, REST),
@@ -174,10 +199,12 @@ fn sub() -> String {
     ])
 }
 
+/// The pedal lane: the Bb pedal build only.
 fn pedal() -> String {
     lane(&[(40, REST), (11, PEDAL), (1, OFF), (24, REST)])
 }
 
+/// The stab lane: the breakdown riff only.
 fn stab() -> String {
     let mut s = vec![(32, REST)];
     s.extend(phrase(4, STAB_1, STAB_2));
@@ -185,6 +212,7 @@ fn stab() -> String {
     lane(&s)
 }
 
+/// The drum lane, from the intro groove to the final crash.
 fn drums() -> String {
     let mut s = vec![
         (1, REST),
@@ -220,6 +248,7 @@ fn with_patch(pattern: &str, index: usize) -> String {
     format!("{first}@{index} {rest}")
 }
 
+/// Assembles every lane with its preset into one [`Song`].
 fn song() -> Result<Song> {
     let lanes = [
         (Preset::ArpLead, lead()),

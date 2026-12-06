@@ -33,13 +33,13 @@ fn bump(alloc: usize, free: usize) {
     });
 }
 
-// SAFETY: every method forwards to the system allocator with the caller's
-// arguments unchanged, so `System` upholds the `GlobalAlloc` contract; the
-// counting never allocates (a `Cell` in a `const`-initialized thread-local).
 #[expect(
     unsafe_code,
     reason = "a global allocator is the only way to observe allocations on the audio path"
 )]
+// SAFETY: every method forwards to the system allocator with the caller's
+// arguments unchanged, so `System` upholds the `GlobalAlloc` contract; the
+// counting never allocates (a `Cell` in a `const`-initialized thread-local).
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         bump(1, 0);
@@ -113,7 +113,11 @@ impl Sequencer for Busy {
         if self.step.is_multiple_of(64) {
             out.push(AudioEvent::Panic);
         }
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "a sixteenth at 140 BPM is a few thousand frames, positive and well inside usize"
+        )]
         let sixteenth = (sample_rate * 60.0 / (140.0 * 4.0)) as usize;
         sixteenth
     }

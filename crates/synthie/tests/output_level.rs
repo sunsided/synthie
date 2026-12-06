@@ -45,11 +45,10 @@ impl Scene {
         let mut events: Vec<AudioEvent> = self
             .presets
             .iter()
-            .enumerate()
-            .map(|(ch, &idx)| {
+            .zip(0u8..)
+            .map(|(&idx, ch)| {
                 let params = patches[idx % patches.len()].params.clone();
-                #[allow(clippy::cast_possible_truncation)] // NUM_CHANNELS is tiny
-                AudioEvent::LoadPatchChannel(ChannelNo(ch as u8), Box::new(params))
+                AudioEvent::LoadPatchChannel(ChannelNo(ch), Box::new(params))
             })
             .collect();
         events.extend(
@@ -68,8 +67,7 @@ impl Scene {
 }
 
 fn scene() -> impl Strategy<Value = Scene> {
-    #[allow(clippy::cast_possible_truncation)]
-    let channels = 0..NUM_CHANNELS as u8;
+    let channels = 0..u8::try_from(NUM_CHANNELS).expect("NUM_CHANNELS fits in a u8");
     (
         prop::array::uniform4(0usize..64),
         prop::collection::vec((channels, 24u8..=96), 1..=8),

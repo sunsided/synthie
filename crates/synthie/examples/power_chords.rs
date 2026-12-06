@@ -14,6 +14,7 @@ use synthie::params::ChannelNo;
 use synthie::pattern::{Song, SongPlayer, Tempo};
 use synthie::presets::sid::Preset;
 
+/// Builds the four-bar power-chord riff in E.
 fn song() -> Result<Song> {
     // One row per eighth note at 140 bpm; four bars in E.
     let song = Song::new(Tempo::bpm(140.0, 2))

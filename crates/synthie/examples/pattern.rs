@@ -13,6 +13,7 @@ use synthie::params::ChannelNo;
 use synthie::pattern::{Song, SongPlayer, Tempo};
 use synthie::presets::sid::Preset;
 
+/// Builds the song: bass, lead, arpeggiated chords and drums.
 fn song() -> Result<Song> {
     // Chords on a single channel: the arpeggiator cycles the cell's notes
     // fast enough to blur into a chord, the classic chip trick.
