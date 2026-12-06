@@ -271,7 +271,7 @@ mod tests {
         use std::sync::Arc;
         use std::sync::atomic::AtomicBool;
 
-        let (tx, _rx) = crossbeam_channel::unbounded();
+        let (tx, _rx) = synthie::audio::engine::EventSender::bounded(1024);
         let state = TrackerState::new(
             tx,
             crate::tracker::player::Player::new().0,

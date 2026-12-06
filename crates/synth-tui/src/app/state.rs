@@ -1,7 +1,9 @@
 //! Application state: UI section navigation, parameter adjustment, and
 //! the bridge between the UI thread and the audio engine.
 
-use crossbeam_channel::Sender;
+use std::time::Instant;
+
+use synthie::audio::engine::EventSender;
 use synthie::param::{Param, ParamKind};
 use synthie::params::{AudioEvent, ChannelNo, DrumHit, MidiNote, Patch, SynthParams};
 use synthie::presets::sid;
@@ -217,13 +219,16 @@ pub struct AppState {
     /// would overwrite them.
     save_blocked: Option<String>,
     /// Channel to send `AudioEvent` messages to the audio thread.
-    audio_tx: Sender<AudioEvent>,
+    audio_tx: EventSender,
+    /// When the input being handled happened, if known (see [`Self::at`]);
+    /// `None` plays its sounds at the start of the next audio buffer.
+    input_time: Option<Instant>,
 }
 
 impl AppState {
     /// Construct initial application state and seed the audio thread with the
     /// first preset from the built-in SID bank.
-    pub fn new(audio_tx: Sender<AudioEvent>) -> Self {
+    pub fn new(audio_tx: EventSender) -> Self {
         let patches = sid::default_patches();
         let current_patch_name = patches
             .first()
@@ -260,13 +265,33 @@ impl AppState {
             sfx_seed: std::hash::BuildHasher::hash_one(&std::hash::RandomState::new(), 0_u8),
             save_blocked: None,
             audio_tx,
+            input_time: None,
         }
     }
 
     /// Send an `AudioEvent` to the audio thread (best-effort; drops if channel
     /// full, which only happens once the audio stream has stopped).
     fn send(&self, event: AudioEvent) {
-        let _ = self.audio_tx.try_send(event);
+        let _ = match self.input_time {
+            Some(at) => self.audio_tx.try_send_at(at, event),
+            None => self.audio_tx.try_send(event),
+        };
+    }
+
+    /// Handle input that happened at `at` with `handle`: the sounds it
+    /// triggers keep their timing instead of snapping to the start of the
+    /// next audio buffer, so fast MIDI runs keep their rhythm.
+    ///
+    /// Every event `handle` sends gets the stamp, patch edits and sustain
+    /// releases included: all of a controller's input then shares one
+    /// latency and keeps its real spacing. Untimed, a knob turn or pedal-up
+    /// would snap onto the frame of the stamped note before it and take
+    /// effect early, cutting or changing that note's tail.
+    #[cfg(all(feature = "midi", not(target_arch = "wasm32")))]
+    pub fn at(&mut self, at: Instant, handle: impl FnOnce(&mut Self)) {
+        self.input_time = Some(at);
+        handle(self);
+        self.input_time = None;
     }
 
     /// The most recently pressed note still held, for the header and the
@@ -1187,13 +1212,26 @@ mod tests {
     use super::*;
 
     fn state() -> AppState {
-        let (tx, _rx) = crossbeam_channel::unbounded();
+        let (tx, _rx) = EventSender::bounded(1024);
         AppState::new(tx)
+    }
+
+    #[cfg(feature = "midi")]
+    #[test]
+    fn input_with_a_time_sends_its_sounds_with_that_time() {
+        let (tx, rx) = EventSender::bounded(1024);
+        let mut state = AppState::new(tx);
+        rx.try_iter().for_each(drop); // the built-in seed
+        let t = Instant::now();
+        state.at(t, |s| s.note_on(60));
+        state.note_off(60);
+        let stamps: Vec<_> = rx.try_iter().map(|e| e.at).collect();
+        assert_eq!(stamps, [Some(t), None]);
     }
 
     #[test]
     fn sustain_holds_released_notes_until_the_pedal_comes_up() {
-        let (tx, rx) = crossbeam_channel::unbounded();
+        let (tx, rx) = EventSender::bounded(1024);
         let mut state = AppState::new(tx);
         state.set_sustain(true);
         state.note_on(60);
@@ -1203,8 +1241,9 @@ mod tests {
         state.note_release(60);
         state.note_on(64);
         assert_eq!(state.held_notes, [MidiNote(60), MidiNote(64)]);
-        let offs = |rx: &crossbeam_channel::Receiver<AudioEvent>| {
+        let offs = |rx: &crossbeam_channel::Receiver<synthie::audio::engine::TimedEvent>| {
             rx.try_iter()
+                .map(|t| t.event)
                 .filter(|e| matches!(e, AudioEvent::NoteOff(_)))
                 .count()
         };
@@ -1276,11 +1315,11 @@ mod tests {
 
     #[test]
     fn a_knob_sends_only_its_parameter() {
-        let (tx, rx) = crossbeam_channel::unbounded();
+        let (tx, rx) = EventSender::bounded(1024);
         let mut state = AppState::new(tx);
         rx.try_iter().for_each(drop); // the built-in seed
         state.turn_knob(ROW_KNOBS + 3, 0.5);
-        let sent: Vec<_> = rx.try_iter().collect();
+        let sent: Vec<_> = rx.try_iter().map(|t| t.event).collect();
         assert!(
             matches!(
                 sent.as_slice(),
@@ -1402,13 +1441,13 @@ mod tests {
 
     #[test]
     fn a_saved_preset_replacing_the_playing_one_reaches_the_engine() {
-        let (tx, rx) = crossbeam_channel::unbounded();
+        let (tx, rx) = EventSender::bounded(1024);
         let mut s = AppState::new(tx);
         let first = s.patches[0].name.clone();
         let tweaked = Patch::new(first, s.patches[3].params.clone());
         rx.try_iter().for_each(drop); // the built-in seed
         s.load_user_presets(Ok(vec![tweaked.clone()]));
-        let sent: Vec<_> = rx.try_iter().collect();
+        let sent: Vec<_> = rx.try_iter().map(|t| t.event).collect();
         assert!(
             matches!(sent.as_slice(), [AudioEvent::LoadPatch(p)] if **p == tweaked.params),
             "{sent:?}"

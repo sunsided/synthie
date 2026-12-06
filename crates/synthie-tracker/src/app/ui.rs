@@ -577,7 +577,7 @@ mod tests {
 
     #[test]
     fn draws_at_common_and_tiny_sizes() {
-        let (tx, _rx) = crossbeam_channel::unbounded();
+        let (tx, _rx) = synthie::audio::engine::EventSender::bounded(1024);
         let mut state = TrackerState::new(tx, Player::new().0, Arc::new(AtomicBool::new(true)));
         state.activity = [1.0, 0.5, 0.0, 0.2, 0.9];
         let data: Vec<(f64, f64)> = (0..128)
@@ -605,7 +605,7 @@ mod tests {
 
     #[test]
     fn grid_lines_have_fixed_width() {
-        let (tx, _rx) = crossbeam_channel::unbounded();
+        let (tx, _rx) = synthie::audio::engine::EventSender::bounded(1024);
         let state = TrackerState::new(tx, Player::new().0, Arc::new(AtomicBool::new(true)));
         assert_eq!(rule().width(), GRID_W);
         for line in column_headers(&state) {

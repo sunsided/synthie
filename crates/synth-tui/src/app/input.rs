@@ -226,7 +226,7 @@ mod tests {
         /// real row, the patch stays in range and no note is held twice.
         #[test]
         fn any_key_sequence_keeps_the_state_consistent(keys in prop::collection::vec(key(), 0..200)) {
-            let (tx, _rx) = crossbeam_channel::unbounded();
+            let (tx, _rx) = synthie::audio::engine::EventSender::bounded(1024);
             let mut state = AppState::new(tx);
             for key in keys {
                 if handle_key(key, &mut state) {
