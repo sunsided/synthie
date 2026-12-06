@@ -1,5 +1,5 @@
-//! MIDI controller input: every MIDI input port found at startup plays the
-//! synth.
+//! MIDI controller input, read the same way in the terminal (`native`:
+//! every input port found at startup) and the browser (`web`: Web MIDI).
 //!
 //! Channel 10 is the drum channel, where drum pads send: from note 36 up,
 //! each note triggers the next hit of the drum kit, so a bank of 8 pads
@@ -8,24 +8,21 @@
 //! default), controller 64 is the sustain pedal and controller 1 the
 //! modulation wheel.
 
-use crossbeam_channel::{Receiver, Sender};
-use midir::{Ignore, MidiInput, MidiInputConnection};
+#[cfg(not(target_arch = "wasm32"))]
+mod native;
+#[cfg(target_arch = "wasm32")]
+mod web;
+
+#[cfg(not(target_arch = "wasm32"))]
+pub use native::connect;
+#[cfg(target_arch = "wasm32")]
+pub use web::connect;
+
+use synthie::midi::{DRUM_CHANNEL, MOD_WHEEL, MidiMessage, SUSTAIN};
 use synthie::params::DrumHit;
 
-/// Status nibble of a note-off message.
-const NOTE_OFF: u8 = 0x80;
-/// Status nibble of a note-on message.
-const NOTE_ON: u8 = 0x90;
-/// Status nibble of a control change message.
-const CONTROL_CHANGE: u8 = 0xB0;
-/// Status nibble of a pitch bend message.
-const PITCH_BEND: u8 = 0xE0;
-/// Channel 10 (0-based 9), the General MIDI drum channel.
-const DRUM_CHANNEL: u8 = 9;
-/// Controller number of the modulation wheel.
-const MOD_WHEEL: u8 = 1;
-/// Controller number of the sustain pedal.
-const SUSTAIN: u8 = 64;
+use crate::app::state::AppState;
+
 /// Drum note of the first pad.
 const FIRST_PAD: u8 = 36;
 /// Controller numbers of the knobs, first knob first.
@@ -50,86 +47,56 @@ pub enum MidiEvent {
     Bend(i16),
 }
 
-/// Open MIDI input connections; dropping them closes the ports.
-pub struct MidiInputs {
-    /// Kept alive so the ports stay open.
-    connections: Vec<MidiInputConnection<()>>,
-    /// Names of the connected ports, for the status bar.
-    pub port_names: Vec<String>,
-}
-
-/// Connect to every MIDI input port and forward its events to the returned
-/// receiver.
-///
-/// Ports that fail to open are skipped; no ports gives an empty set.
-pub fn connect() -> (MidiInputs, Receiver<MidiEvent>) {
-    let (tx, rx) = crossbeam_channel::unbounded();
-    let mut inputs = MidiInputs {
-        connections: Vec::new(),
-        port_names: Vec::new(),
-    };
-    let Ok(probe) = MidiInput::new("synthie") else {
-        return (inputs, rx);
-    };
-
-    for port in probe.ports() {
-        let Ok(name) = probe.port_name(&port) else {
-            continue;
-        };
-        // ALSA's loopback port; a player never sends through it.
-        if name.starts_with("Midi Through") {
-            continue;
-        }
-        // `connect` consumes the `MidiInput`, so each port needs its own.
-        let Ok(mut input) = MidiInput::new("synthie") else {
-            continue;
-        };
-        input.ignore(Ignore::All);
-        if let Ok(connection) = input.connect(&port, "synthie-in", forward(tx.clone()), ()) {
-            inputs.connections.push(connection);
-            inputs.port_names.push(name);
-        }
+impl MidiEvent {
+    /// Read a raw MIDI message; messages the synth has no use for give
+    /// `None`.
+    pub fn parse(bytes: &[u8]) -> Option<Self> {
+        Some(match MidiMessage::parse(bytes)? {
+            MidiMessage::NoteOn {
+                channel: DRUM_CHANNEL,
+                note,
+                velocity,
+            } => Self::Drum(pad_drum(note.0)?, velocity),
+            // Drum hits are one-shots; their releases mean nothing.
+            MidiMessage::NoteOff {
+                channel: DRUM_CHANNEL,
+                ..
+            } => return None,
+            MidiMessage::NoteOn { note, .. } => Self::On(note.0),
+            MidiMessage::NoteOff { note, .. } => Self::Off(note.0),
+            MidiMessage::PitchBend { value, .. } => Self::Bend(value),
+            MidiMessage::ControlChange {
+                controller, value, ..
+            } => match controller {
+                MOD_WHEEL => Self::ModWheel(value),
+                SUSTAIN => Self::Sustain(value >= 64),
+                knob if KNOBS.contains(&knob) => Self::Knob(knob - KNOBS.start(), value),
+                _ => return None,
+            },
+        })
     }
 
-    (inputs, rx)
-}
-
-/// Callback for one port: parses each message and sends its event.
-fn forward(tx: Sender<MidiEvent>) -> impl FnMut(u64, &[u8], &mut ()) + Send + 'static {
-    move |_, message, ()| {
-        if let Some(event) = parse(message) {
-            let _ = tx.send(event);
+    /// Play the event on `state`.
+    pub fn apply(self, state: &mut AppState) {
+        match self {
+            Self::On(note) => state.note_on(note),
+            Self::Off(note) => state.note_release(note),
+            Self::Drum(hit, velocity) => {
+                // Square root: pads read soft, and a light tap should still be heard.
+                state.drum(hit, (f32::from(velocity) / 127.0).sqrt());
+            }
+            Self::Sustain(down) => state.set_sustain(down),
+            Self::Knob(knob, value) => state.turn_knob(usize::from(knob), f32::from(value) / 127.0),
+            Self::ModWheel(value) => state.mod_wheel(f32::from(value) / 127.0),
+            Self::Bend(value) => state.bend_wheel(f32::from(value) / 8192.0),
         }
     }
 }
 
-/// Parse a raw MIDI message; messages the synth has no use for give `None`.
-///
-/// A note-on with velocity 0 is a note-off, as many keyboards send it.
-fn parse(message: &[u8]) -> Option<MidiEvent> {
-    let [status, data1, data2, ..] = *message else {
-        return None;
-    };
-    let (kind, channel) = (status & 0xF0, status & 0x0F);
-    let (note, value) = (data1 & 0x7F, data2 & 0x7F);
-    match kind {
-        NOTE_ON if channel == DRUM_CHANNEL && value > 0 => {
-            pad_drum(note).map(|hit| MidiEvent::Drum(hit, value))
-        }
-        // Drum hits are one-shots; their releases mean nothing.
-        NOTE_ON | NOTE_OFF if channel == DRUM_CHANNEL => None,
-        NOTE_ON if value > 0 => Some(MidiEvent::On(note)),
-        NOTE_ON | NOTE_OFF => Some(MidiEvent::Off(note)),
-        PITCH_BEND => Some(MidiEvent::Bend(
-            ((i16::from(value) << 7) | i16::from(note)) - 8192,
-        )),
-        CONTROL_CHANGE if data1 == MOD_WHEEL => Some(MidiEvent::ModWheel(value)),
-        CONTROL_CHANGE if data1 == SUSTAIN => Some(MidiEvent::Sustain(value >= 64)),
-        CONTROL_CHANGE if KNOBS.contains(&data1) => {
-            Some(MidiEvent::Knob(data1 - KNOBS.start(), value))
-        }
-        _ => None,
-    }
+/// Whether the port named `name` is ALSA's loopback port, which a player
+/// never sends through.
+fn is_loopback(name: &str) -> bool {
+    name.starts_with("Midi Through")
 }
 
 /// The drum hit of the pad sending `note`: pads from [`FIRST_PAD`] up walk
@@ -142,6 +109,10 @@ fn pad_drum(note: u8) -> Option<DrumHit> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn parse(bytes: &[u8]) -> Option<MidiEvent> {
+        MidiEvent::parse(bytes)
+    }
 
     #[test]
     fn parses_note_on_and_both_note_off_forms() {

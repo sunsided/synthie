@@ -14,8 +14,19 @@ path = "src/main.rs"
 
 [features]
 default = ["midi"]
-# Play from MIDI keyboards (terminal build only; ALSA / CoreMIDI / WinMM).
-midi = ["dep:midir"]
+# Play from MIDI controllers: midir in the terminal (ALSA / CoreMIDI /
+# WinMM), Web MIDI in the browser.
+midi = [
+    "dep:midir",
+    "dep:js-sys",
+    "dep:wasm-bindgen",
+    "web-sys/MidiAccess",
+    "web-sys/MidiInput",
+    "web-sys/MidiInputMap",
+    "web-sys/MidiMessageEvent",
+    "web-sys/MidiPort",
+    "web-sys/Navigator",
+]
 
 [dependencies]
 anyhow            = { workspace = true }
@@ -36,10 +47,12 @@ synthie-ui = { path = "../synthie-ui", features = ["crossterm"] }
 # Browser build (`trunk build`): Ratzilla renders, cpal plays through Web Audio,
 # user presets go to localStorage.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-cpal       = { workspace = true, features = ["wasm-bindgen"] }
-ratzilla   = "0.3.1"
-synthie-ui = { path = "../synthie-ui", default-features = false, features = ["web"] }
-web-sys    = { version = "0.3", features = ["Storage", "Window"] }
+cpal         = { workspace = true, features = ["wasm-bindgen"] }
+js-sys       = { version = "0.3", optional = true }
+ratzilla     = "0.3.1"
+synthie-ui   = { path = "../synthie-ui", default-features = false, features = ["web"] }
+wasm-bindgen = { version = "0.2", optional = true }
+web-sys      = { version = "0.3", features = ["Storage", "Window"] }
 
 [dev-dependencies]
 proptest = { workspace = true }

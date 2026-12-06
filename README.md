@@ -152,7 +152,7 @@ The keyboard is split into two chromatic octave rows. The lower row plays octave
 
 #### MIDI Keyboard
 
-The terminal build plays from MIDI controllers (feature `midi`, on by default). Every MIDI input port found at startup is connected, and the connected ports are listed in the status bar. Build without it via `cargo build -p synth-tui --no-default-features`.
+The TUI plays from MIDI controllers (feature `midi`, on by default). The terminal build connects every MIDI input port found at startup. The browser build uses Web MIDI: it asks for permission, connects every input and picks up ports plugged in later. Chrome and Edge support it; Firefox needs a site permission add-on; Safari has no Web MIDI. Notes only sound once a key press has started the audio. The connected ports are listed in the status bar. Build without MIDI via `cargo build -p synth-tui --no-default-features`.
 
 - **Keys** on any channel but 10 play the current patch; velocity is ignored. Notes off the piano strip shift the keyboard octave so the strip shows them.
 - **Sustain pedal** (CC 64) holds released notes until it comes up.
