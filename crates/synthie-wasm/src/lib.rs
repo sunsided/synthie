@@ -1406,14 +1406,6 @@ mod tests {
             for &param in params {
                 write_param_field(&mut ts, param);
             }
-            if *section == "arp" {
-                ts.push_str("    /** Held notes (runtime state, MIDI numbers); only the first `count` are used. */\n");
-                ts.push_str("    notes: [number, number, number, number];\n");
-                ts.push_str(
-                    "    /** Number of held notes in `notes`, 0 to 4 (runtime state). */\n",
-                );
-                ts.push_str("    count: number;\n");
-            }
             ts.push_str("  };\n");
         }
         ts.push_str(

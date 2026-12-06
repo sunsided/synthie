@@ -19,8 +19,9 @@ pub struct ArpEvents {
 
 /// Per-channel arpeggiator with phase-accumulator timing.
 ///
-/// Lives inside `AudioChannel`. All timing state is here; note-list state
-/// lives in [`ArpParams`] so it survives param snapshots sent via `LoadPatch`.
+/// Lives inside `AudioChannel`. Holds the playing state, the held notes
+/// included; [`ArpParams`] holds only the settings, so loading a patch never
+/// drops the notes being held.
 #[cfg(feature = "arp")]
 #[derive(Debug, Clone)]
 pub struct Arpeggiator {
@@ -36,6 +37,10 @@ pub struct Arpeggiator {
     direction: u8,
     /// Random source of `Random` mode.
     lfsr: Lfsr,
+    /// Held notes in the order they were added; only `0..count` are used.
+    notes: [MidiNote; 4],
+    /// Number of held notes in `notes`, `0..=4`.
+    count: u8,
 }
 
 #[cfg(feature = "arp")]
@@ -48,6 +53,8 @@ impl Default for Arpeggiator {
             gate_fired: false,
             direction: 0,
             lfsr: Lfsr::default(),
+            notes: [MidiNote::MIDDLE_C; 4],
+            count: 0,
         }
     }
 }
@@ -60,6 +67,12 @@ impl Arpeggiator {
         Self::default()
     }
 
+    /// The held notes, in the order they were added.
+    #[must_use]
+    pub fn notes(&self) -> &[MidiNote] {
+        &self.notes[..usize::from(self.count)]
+    }
+
     /// Advance one sample and return any note events that fire this sample.
     ///
     /// Call once per sample from inside the audio render loop.
@@ -69,9 +82,7 @@ impl Arpeggiator {
     /// phase always stays in `[0, 1)` after each call. Rates >= `sample_rate`
     /// are treated as one step per sample.
     pub fn tick(&mut self, sample_rate: f32, params: &ArpParams) -> ArpEvents {
-        // Clamp count defensively: params.count could exceed 4 if set from
-        // deserialized data without going through add_note / set_notes.
-        let count = params.count.min(4);
+        let count = self.count;
         if count == 0 {
             return ArpEvents::default();
         }
@@ -106,7 +117,7 @@ impl Arpeggiator {
 
         // Start a new note whenever the arp is not currently sounding one.
         if self.sounding.is_none() {
-            let note = params.notes[self.step as usize % 4];
+            let note = self.notes[usize::from(self.step) % 4];
             self.sounding = Some(note);
             result.on = Some(note);
         }
@@ -159,15 +170,12 @@ impl Arpeggiator {
     }
 
     /// Add `note` to the arp list if it is not already present and space remains.
-    pub fn add_note(&mut self, params: &mut ArpParams, note: MidiNote) {
-        if params.count >= 4 {
+    pub fn add_note(&mut self, note: MidiNote) {
+        if self.count >= 4 || self.notes().contains(&note) {
             return;
         }
-        if params.notes[..params.count as usize].contains(&note) {
-            return;
-        }
-        params.notes[params.count as usize] = note;
-        params.count += 1;
+        self.notes[usize::from(self.count)] = note;
+        self.count += 1;
     }
 
     /// Remove `note` from the arp list, shifting the remaining entries down.
@@ -176,31 +184,29 @@ impl Arpeggiator {
     /// is reset so a subsequent `add_note` starts from a clean position.
     /// The caller (`AudioChannel::note_off`) is responsible for releasing any
     /// voice that was sounding at that moment.
-    pub fn remove_note(&mut self, params: &mut ArpParams, note: MidiNote) {
-        let count = params.count as usize;
-        if let Some(pos) = params.notes[..count].iter().position(|&n| n == note) {
-            for i in pos..count - 1 {
-                params.notes[i] = params.notes[i + 1];
-            }
-            params.count -= 1;
-            if params.count == 0 {
+    pub fn remove_note(&mut self, note: MidiNote) {
+        let count = usize::from(self.count);
+        if let Some(pos) = self.notes().iter().position(|&n| n == note) {
+            self.notes.copy_within(pos + 1..count, pos);
+            self.count -= 1;
+            if self.count == 0 {
                 self.step = 0;
                 self.direction = 0;
                 self.phase = 0.0;
                 self.gate_fired = false;
                 // sounding is left for the caller to handle (voice release)
-            } else if self.step >= params.count {
-                self.step = params.count - 1;
+            } else if self.step >= self.count {
+                self.step = self.count - 1;
             }
         }
     }
 
     /// Replace the arp list with `notes` (up to 4 entries) and reset playback state.
-    pub fn set_notes(&mut self, params: &mut ArpParams, notes: &[MidiNote]) {
+    pub fn set_notes(&mut self, notes: &[MidiNote]) {
         let count = u8::try_from(notes.len()).unwrap_or(u8::MAX).min(4);
         let n = usize::from(count);
-        params.notes[..n].copy_from_slice(&notes[..n]);
-        params.count = count;
+        self.notes[..n].copy_from_slice(&notes[..n]);
+        self.count = count;
         self.step = 0;
         self.direction = 0;
         self.phase = 0.0;
@@ -212,8 +218,8 @@ impl Arpeggiator {
     ///
     /// `AudioChannel::panic()` silences voices directly afterwards, so no
     /// `NoteOff` event is needed here.
-    pub fn panic(&mut self, params: &mut ArpParams) {
-        params.count = 0;
+    pub fn panic(&mut self) {
+        self.count = 0;
         self.step = 0;
         self.direction = 0;
         self.phase = 0.0;
@@ -230,29 +236,27 @@ mod tests {
     const SR: f32 = 44100.0;
 
     /// Helper: Up mode params with rate = SR (1 step per sample, simplifies assertions).
-    fn up_params(notes: &[u8]) -> ArpParams {
-        let count = u8::try_from(notes.len().min(4)).expect("at most 4 notes");
-        let mut note_arr = ArpParams::default().notes;
-        for (i, &n) in notes.iter().enumerate().take(4) {
-            note_arr[i] = MidiNote(n);
-        }
+    fn up_params() -> ArpParams {
         ArpParams {
             enabled: true,
             rate: SR,
             mode: ArpMode::Up,
-            notes: note_arr,
-            count,
             ..ArpParams::default()
         }
+    }
+
+    /// Helper: an arpeggiator holding `notes`.
+    fn holding(notes: &[u8]) -> Arpeggiator {
+        let mut arp = Arpeggiator::new();
+        let notes: Vec<MidiNote> = notes.iter().map(|&n| MidiNote(n)).collect();
+        arp.set_notes(&notes);
+        arp
     }
 
     #[test]
     fn count_zero_returns_no_events() {
         let mut arp = Arpeggiator::new();
-        let params = ArpParams {
-            count: 0,
-            ..ArpParams::default()
-        };
+        let params = up_params();
         let e = arp.tick(SR, &params);
         assert_eq!(e.on, None);
         assert_eq!(e.off, None);
@@ -260,8 +264,8 @@ mod tests {
 
     #[test]
     fn first_tick_fires_note_on_immediately() {
-        let mut arp = Arpeggiator::new();
-        let params = up_params(&[60, 64, 67]);
+        let mut arp = holding(&[60, 64, 67]);
+        let params = up_params();
         let e = arp.tick(SR, &params);
         assert_eq!(e.on, Some(MidiNote(60)));
         assert_eq!(e.off, None);
@@ -269,8 +273,8 @@ mod tests {
 
     #[test]
     fn up_mode_cycles_three_notes_in_order() {
-        let mut arp = Arpeggiator::new();
-        let params = up_params(&[60, 64, 67]);
+        let mut arp = holding(&[60, 64, 67]);
+        let params = up_params();
 
         // Tick 1: step 0, first note on
         let e = arp.tick(SR, &params);
@@ -296,8 +300,8 @@ mod tests {
     #[test]
     fn gate_fires_note_off_mid_step() {
         // rate = SR/2 -> 2 samples per step; gate = 0.5 -> NoteOff at sample boundary
-        let mut arp = Arpeggiator::new();
-        let mut params = up_params(&[60, 64]);
+        let mut arp = holding(&[60, 64]);
+        let mut params = up_params();
         params.rate = SR / 2.0;
         params.gate = 0.5;
 
@@ -315,8 +319,8 @@ mod tests {
 
     #[test]
     fn gate_1_fires_note_off_at_step_boundary() {
-        let mut arp = Arpeggiator::new();
-        let mut params = up_params(&[60, 64]);
+        let mut arp = holding(&[60, 64]);
+        let mut params = up_params();
         params.rate = SR / 2.0;
         params.gate = 1.0;
 
@@ -334,8 +338,8 @@ mod tests {
 
     #[test]
     fn down_mode_cycles_descending() {
-        let mut arp = Arpeggiator::new();
-        let mut params = up_params(&[60, 64, 67]);
+        let mut arp = holding(&[60, 64, 67]);
+        let mut params = up_params();
         params.mode = ArpMode::Down;
 
         // Down starts at step 0 (lowest index), advances down.
@@ -361,8 +365,8 @@ mod tests {
 
     #[test]
     fn updown_mode_bounces_at_ends() {
-        let mut arp = Arpeggiator::new();
-        let mut params = up_params(&[60, 64, 67]);
+        let mut arp = holding(&[60, 64, 67]);
+        let mut params = up_params();
         params.mode = ArpMode::UpDown;
 
         // Expected sequence: 0(60), 1(64), 2(67), 1(64), 0(60), 1(64), 2(67), ...
@@ -392,8 +396,8 @@ mod tests {
 
     #[test]
     fn random_mode_stays_in_bounds() {
-        let mut arp = Arpeggiator::new();
-        let mut params = up_params(&[60, 64, 67, 69]); // 4 notes
+        let mut arp = holding(&[60, 64, 67, 69]);
+        let mut params = up_params(); // 4 notes
         params.mode = ArpMode::Random;
 
         // Run 1000 ticks; every triggered note must be one of the four.
@@ -401,7 +405,7 @@ mod tests {
             let e = arp.tick(SR, &params);
             if let Some(note) = e.on {
                 assert!(
-                    params.notes[..params.count as usize].contains(&note),
+                    arp.notes().contains(&note),
                     "random arp emitted note {note:?} not in list"
                 );
             }
@@ -410,8 +414,8 @@ mod tests {
 
     #[test]
     fn random_mode_single_note_always_returns_same_note() {
-        let mut arp = Arpeggiator::new();
-        let mut params = up_params(&[60]);
+        let mut arp = holding(&[60]);
+        let mut params = up_params();
         params.mode = ArpMode::Random;
 
         for _ in 0..20 {
@@ -425,86 +429,82 @@ mod tests {
     #[test]
     fn add_note_appends_to_list() {
         let mut arp = Arpeggiator::new();
-        let mut params = ArpParams::default();
-        arp.add_note(&mut params, MidiNote(60));
-        assert_eq!(params.count, 1);
-        assert_eq!(params.notes[0], MidiNote(60));
+        arp.add_note(MidiNote(60));
+        assert_eq!(arp.notes().len(), 1);
+        assert_eq!(arp.notes()[0], MidiNote(60));
     }
 
     #[test]
     fn add_note_ignores_duplicate() {
         let mut arp = Arpeggiator::new();
-        let mut params = ArpParams::default();
-        arp.add_note(&mut params, MidiNote(60));
-        arp.add_note(&mut params, MidiNote(60));
-        assert_eq!(params.count, 1);
+        arp.add_note(MidiNote(60));
+        arp.add_note(MidiNote(60));
+        assert_eq!(arp.notes().len(), 1);
     }
 
     #[test]
     fn add_note_caps_at_four() {
         let mut arp = Arpeggiator::new();
-        let mut params = ArpParams::default();
         for n in [60u8, 62, 64, 65, 67] {
-            arp.add_note(&mut params, MidiNote(n));
+            arp.add_note(MidiNote(n));
         }
-        assert_eq!(params.count, 4, "list must not exceed 4");
-        assert_eq!(params.notes[3], MidiNote(65), "5th note must be rejected");
+        assert_eq!(arp.notes().len(), 4, "list must not exceed 4");
+        assert_eq!(arp.notes()[3], MidiNote(65), "5th note must be rejected");
     }
 
     #[test]
     fn remove_note_shifts_remaining_down() {
         let mut arp = Arpeggiator::new();
-        let mut params = ArpParams::default();
         for n in [60u8, 64, 67] {
-            arp.add_note(&mut params, MidiNote(n));
+            arp.add_note(MidiNote(n));
         }
-        arp.remove_note(&mut params, MidiNote(64));
-        assert_eq!(params.count, 2);
-        assert_eq!(params.notes[0], MidiNote(60));
-        assert_eq!(params.notes[1], MidiNote(67));
+        arp.remove_note(MidiNote(64));
+        assert_eq!(arp.notes().len(), 2);
+        assert_eq!(arp.notes()[0], MidiNote(60));
+        assert_eq!(arp.notes()[1], MidiNote(67));
     }
 
     #[test]
     fn remove_note_missing_note_is_no_op() {
         let mut arp = Arpeggiator::new();
-        let mut params = ArpParams::default();
-        arp.add_note(&mut params, MidiNote(60));
-        arp.remove_note(&mut params, MidiNote(99));
-        assert_eq!(params.count, 1);
+        arp.add_note(MidiNote(60));
+        arp.remove_note(MidiNote(99));
+        assert_eq!(arp.notes().len(), 1);
     }
 
     #[test]
     fn remove_note_clamps_step_when_list_shrinks() {
         let mut arp = Arpeggiator::new();
-        let mut params = ArpParams::default();
         for n in [60u8, 64, 67] {
-            arp.add_note(&mut params, MidiNote(n));
+            arp.add_note(MidiNote(n));
         }
         // Advance to step 2 by ticking (rate = SR -> 1 step per tick)
-        params.enabled = true;
-        params.rate = SR;
+        let params = up_params();
         arp.tick(SR, &params); // step 0
         arp.tick(SR, &params); // step 1 (with advance)
         arp.tick(SR, &params); // step 2 (with advance)
         // step is now 2; remove the last note so count drops to 2
-        arp.remove_note(&mut params, MidiNote(67));
-        assert!(arp.step < params.count, "step must be < new count");
+        arp.remove_note(MidiNote(67));
+        assert!(
+            usize::from(arp.step) < arp.notes().len(),
+            "step must be < new count"
+        );
     }
 
     #[test]
     fn set_notes_replaces_list_and_resets_state() {
-        let mut arp = Arpeggiator::new();
-        let mut params = up_params(&[60, 64, 67]);
+        let mut arp = holding(&[60, 64, 67]);
+        let mut params = up_params();
         // Tick a few times to build up state
         params.rate = SR;
         arp.tick(SR, &params);
         arp.tick(SR, &params);
 
         let new_notes = [MidiNote(72), MidiNote(76)];
-        arp.set_notes(&mut params, &new_notes);
-        assert_eq!(params.count, 2);
-        assert_eq!(params.notes[0], MidiNote(72));
-        assert_eq!(params.notes[1], MidiNote(76));
+        arp.set_notes(&new_notes);
+        assert_eq!(arp.notes().len(), 2);
+        assert_eq!(arp.notes()[0], MidiNote(72));
+        assert_eq!(arp.notes()[1], MidiNote(76));
         assert_eq!(arp.step, 0);
         assert_eq!(arp.sounding, None);
 
@@ -517,14 +517,14 @@ mod tests {
 
     #[test]
     fn panic_clears_all_state() {
-        let mut arp = Arpeggiator::new();
-        let mut params = up_params(&[60, 64, 67]);
+        let mut arp = holding(&[60, 64, 67]);
+        let mut params = up_params();
         params.rate = SR;
         arp.tick(SR, &params);
         arp.tick(SR, &params);
 
-        arp.panic(&mut params);
-        assert_eq!(params.count, 0);
+        arp.panic();
+        assert_eq!(arp.notes().len(), 0);
         assert_eq!(arp.sounding, None);
         assert_eq!(arp.step, 0);
 

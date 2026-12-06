@@ -482,7 +482,6 @@ fn arpeggiator(send: &impl Fn(AudioEvent) -> Result<()>) -> Result<()> {
             rate: arp_rate,
             gate: 0.75,
             mode,
-            ..ArpParams::default()
         };
         send(AudioEvent::LoadPatchChannel(CH_LEAD, Box::new(p)))?;
         send(AudioEvent::ArpSetNotes(CH_LEAD, arp_notes, 4))?;

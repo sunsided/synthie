@@ -407,10 +407,6 @@ mod tests {
         for (section, fields) in json.as_object().unwrap() {
             for (field, value) in fields.as_object().unwrap() {
                 let path = format!("{section}.{field}");
-                // Runtime arpeggiator state, not a setting.
-                if path == "arp.notes" || path == "arp.count" {
-                    continue;
-                }
                 assert!(value.is_number() || value.is_boolean() || value.is_string());
                 assert!(Param::from_path(&path).is_some(), "no Param for {path}");
             }

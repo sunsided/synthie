@@ -118,7 +118,7 @@ impl AudioChannel {
     /// Whether no voice sounds and no arpeggio is running.
     fn is_idle(&self) -> bool {
         #[cfg(feature = "arp")]
-        if self.params.arp.enabled && self.params.arp.count > 0 {
+        if self.params.arp.enabled && !self.arp.notes().is_empty() {
             return false;
         }
         self.active_voices() == 0
@@ -150,7 +150,7 @@ impl AudioChannel {
     fn note_on(&mut self, midi: MidiNote, sample_rate: f32) {
         #[cfg(feature = "arp")]
         if self.params.arp.enabled {
-            self.arp.add_note(&mut self.params.arp, midi);
+            self.arp.add_note(midi);
             return;
         }
         self.voice_note_on(midi, sample_rate);
@@ -160,10 +160,10 @@ impl AudioChannel {
     fn note_off(&mut self, midi: MidiNote) {
         #[cfg(feature = "arp")]
         if self.params.arp.enabled {
-            self.arp.remove_note(&mut self.params.arp, midi);
+            self.arp.remove_note(midi);
             // If the last note was removed, release any voice the arp was holding
             // so it doesn't sustain indefinitely (arp won't tick while count == 0).
-            if self.params.arp.count == 0
+            if self.arp.notes().is_empty()
                 && let Some(stuck) = self.arp.sounding.take()
             {
                 self.voice_note_off(stuck);
@@ -193,7 +193,7 @@ impl AudioChannel {
     /// Silence every voice at once and clear the arp list and voice ages.
     fn panic(&mut self) {
         #[cfg(feature = "arp")]
-        self.arp.panic(&mut self.params.arp);
+        self.arp.panic();
 
         for voice in &mut self.voices {
             voice.panic();
@@ -208,7 +208,7 @@ impl AudioChannel {
     /// voices.
     fn process(&mut self, sample_rate: f32) -> f32 {
         #[cfg(feature = "arp")]
-        if self.params.arp.enabled && self.params.arp.count > 0 {
+        if self.params.arp.enabled && !self.arp.notes().is_empty() {
             let events = self.arp.tick(sample_rate, &self.params.arp);
             if let Some(note) = events.off {
                 self.voice_note_off(note);
@@ -399,20 +399,9 @@ impl<const N: usize> SynthProcessor<N> {
 
     /// Load a sanitized copy of `patch` into channel `ch`; unknown channels
     /// are ignored. Channel 0's patch also reconfigures the shared reverb.
-    ///
-    /// The arpeggiator's held notes are playing state, not sound: they stay,
-    /// so editing the patch while a chord is held keeps the arp running.
     fn load_patch(&mut self, ch: ChannelNo, patch: &SynthParams) {
         if let Some(channel) = self.channels.get_mut(ch.as_usize()) {
-            let params = sanitized(patch);
-            #[cfg(feature = "arp")]
-            let params = {
-                let mut params = params;
-                params.arp.notes = channel.params.arp.notes;
-                params.arp.count = channel.params.arp.count;
-                params
-            };
-            channel.params = params;
+            channel.params = sanitized(patch);
         }
         if ch == ChannelNo::DEFAULT {
             self.apply_reverb_params();
@@ -446,9 +435,7 @@ impl<const N: usize> SynthProcessor<N> {
                 #[cfg(feature = "arp")]
                 AudioEvent::ArpSetNotes(ch, notes, count) => {
                     if let Some(channel) = self.channels.get_mut(ch.as_usize()) {
-                        channel
-                            .arp
-                            .set_notes(&mut channel.params.arp, &notes[..(*count as usize).min(4)]);
+                        channel.arp.set_notes(&notes[..(*count as usize).min(4)]);
                     }
                 }
                 #[cfg(feature = "arp")]
@@ -990,7 +977,7 @@ mod tests {
             ],
             64,
         );
-        assert_eq!(proc.params(ChannelNo::DEFAULT).unwrap().arp.count, 1);
+        assert_eq!(proc.channels[0].arp.notes(), [MidiNote::MIDDLE_C]);
         assert!(!proc.is_idle(), "the arpeggiator should still be running");
     }
 
@@ -1200,9 +1187,7 @@ mod tests {
         );
         // A knob turn resends the patch, whose own note list is empty.
         proc.process_block(&[AudioEvent::LoadPatch(Box::new(patch))], &mut buf, 1);
-        let arp = &proc.params(ChannelNo::DEFAULT).expect("channel 0").arp;
-        assert_eq!(arp.count, 1);
-        assert_eq!(arp.notes[0], MidiNote::MIDDLE_C);
+        assert_eq!(proc.channels[0].arp.notes(), [MidiNote::MIDDLE_C]);
     }
 
     #[cfg(feature = "arp")]

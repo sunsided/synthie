@@ -135,10 +135,6 @@ export interface SynthParams {
     gate: number;
     /** `arp.mode`: Choice. Default "Up". */
     mode: "Up" | "Down" | "UpDown" | "Random";
-    /** Held notes (runtime state, MIDI numbers); only the first `count` are used. */
-    notes: [number, number, number, number];
-    /** Number of held notes in `notes`, 0 to 4 (runtime state). */
-    count: number;
   };
   global: {
     /** `global.volume`: 0 to 1. Default 0.7. */
