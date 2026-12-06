@@ -156,7 +156,7 @@ The terminal build plays from MIDI controllers (feature `midi`, on by default). 
 
 - **Keys** on any channel but 10 play the current patch; velocity is ignored. Notes off the piano strip shift the keyboard octave so the strip shows them.
 - **Sustain pedal** (CC 64) holds released notes until it comes up.
-- **Pitch bend** bends every note by up to 2 semitones; the **mod wheel** (CC 1) adds vibrato, up to ±1 semitone at 5.5 Hz. On the MPK mini Play the joystick sends both. While no note sounds, the stick navigates instead: flick it all the way up or down to move the cursor a row (in the preset list: load the preset above or below), right to go to the next section. Let it back to the centre before the next flick.
+- **Pitch bend** bends every note by up to 2 semitones; the **mod wheel** (CC 1) adds vibrato, up to ±1 semitone at 5.5 Hz. On the MPK mini Play the joystick sends both. While no note sounds, the stick navigates instead: flick it all the way left or right for the previous or next section, up or down for the next row (in the preset list: load the next preset). Up and down send the same MIDI, so rows only step one way, wrapping around. Let it back to the centre before the next flick.
 - **Drum pads** on channel 10 play the drum kit by position, as loud as they are hit: from note 36 up, kick, snare, closed hat, open hat, crash, low, mid and high tom, then clap, wrapping around. The MPK mini's pad bank A (36–43) holds the whole kit but the clap.
 - **Knobs 1–4** (CC 70–73, MPK mini bank A) set the focused parameter and the ones below it, across their whole range. Once turned, each knob's number marks its row.
 - **Knobs 5–8** (CC 74–77, MPK mini bank B) pick the preset, the OSC waveform, the filter cutoff and the volume.

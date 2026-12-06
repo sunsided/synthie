@@ -183,10 +183,12 @@ pub struct AppState {
     sustained: Vec<MidiNote>,
     /// Number of controller knobs seen turning so far; marks their rows.
     pub knob_count: usize,
-    /// Flick detector of the pitch bend wheel (joystick up/down).
-    stick_y: Flick,
-    /// Flick detector of the modulation wheel (joystick right).
+    /// Flick detector of the pitch bend wheel (MPK mini Play: joystick
+    /// left/right).
     stick_x: Flick,
+    /// Flick detector of the modulation wheel (MPK mini Play: joystick
+    /// up or down).
+    stick_y: Flick,
     /// Current keyboard octave (piano keys map to this octave and octave+1).
     pub octave: i8,
     /// Name of the currently loaded patch, shown in the title.
@@ -240,8 +242,8 @@ impl AppState {
             sustain: false,
             sustained: Vec::new(),
             knob_count: 0,
-            stick_y: Flick::default(),
             stick_x: Flick::default(),
+            stick_y: Flick::default(),
             octave: 4,
             current_patch_name,
             patches,
@@ -386,35 +388,36 @@ impl AppState {
 
     /// Pitch bend wheel moved to `t` in `-1.0..=1.0`: bend every note by
     /// up to [`BEND_RANGE`]. With no note sounding, a flick all the way
-    /// (see [`Flick`]) moves the cursor up or down a row, or in the preset
-    /// list loads the preset above or below.
+    /// (see [`Flick`]) goes to the previous or next section.
     // Only MIDI input drives this.
     #[cfg_attr(any(not(feature = "midi"), target_arch = "wasm32"), allow(dead_code))]
     pub fn bend_wheel(&mut self, t: f32) {
         self.send(AudioEvent::PitchBend(ChannelNo::DEFAULT, t * BEND_RANGE));
-        if !self.stick_y.fired(t.abs()) || !self.held_notes.is_empty() {
-            return;
-        }
-        let up = t > 0.0;
-        if self.selected_section == Section::Presets {
-            self.adjust_preset(if up { 1.0 } else { -1.0 });
-            self.load_preset(self.selected_preset);
-        } else if up {
-            self.prev_param();
-        } else {
-            self.next_param();
+        if self.stick_x.fired(t.abs()) && self.held_notes.is_empty() {
+            if t > 0.0 {
+                self.next_section();
+            } else {
+                self.prev_section();
+            }
         }
     }
 
     /// Modulation wheel moved to `t` in `0.0..=1.0`: set the vibrato depth.
-    /// With no note sounding, a flick all the way (see [`Flick`]) moves to
-    /// the next section.
+    /// With no note sounding, a flick all the way (see [`Flick`]) moves the
+    /// cursor a row down, wrapping; in the preset list it loads the next
+    /// preset. Only one direction: the Akai MPK mini Play's joystick sends
+    /// the same values up and down.
     // Only MIDI input drives this.
     #[cfg_attr(any(not(feature = "midi"), target_arch = "wasm32"), allow(dead_code))]
     pub fn mod_wheel(&mut self, t: f32) {
         self.send(AudioEvent::Vibrato(ChannelNo::DEFAULT, t));
-        if self.stick_x.fired(t) && self.held_notes.is_empty() {
-            self.next_section();
+        if !self.stick_y.fired(t) || !self.held_notes.is_empty() {
+            return;
+        }
+        if self.selected_section == Section::Presets {
+            self.load_preset((self.selected_preset + 1) % self.patches.len().max(1));
+        } else {
+            self.next_param();
         }
     }
 
@@ -1127,35 +1130,37 @@ mod tests {
             (state.selected_section, state.selected_param),
             (Section::Osc, 0)
         );
-        // Down, held down, back to centre, down again: two rows.
-        for t in [-0.5, -1.0, -0.9, 0.0, -1.0] {
-            state.bend_wheel(t);
+        // Up or down, held, back to centre, again: two rows.
+        for t in [0.5, 1.0, 0.9, 0.0, 1.0] {
+            state.mod_wheel(t);
         }
         assert_eq!(state.selected_param, 2);
-        state.bend_wheel(0.0);
+        state.mod_wheel(0.0);
         state.bend_wheel(1.0);
-        assert_eq!(state.selected_param, 1);
-        state.mod_wheel(1.0);
         assert_eq!(state.selected_section, Section::Env);
+        state.bend_wheel(0.0);
+        state.bend_wheel(-1.0);
+        state.bend_wheel(0.0);
+        state.bend_wheel(-1.0);
+        assert_eq!(state.selected_section, Section::Presets);
+
+        // In the preset list, flicks load the next preset, wrapping.
+        state.bend_wheel(0.0);
+        let last = state.patches.len() - 1;
+        state.load_preset(last);
+        state.mod_wheel(1.0);
+        assert_eq!(state.selected_preset, 0);
+        assert_eq!(state.params, state.patches[0].params);
 
         // While playing, the stick only bends.
         state.mod_wheel(0.0);
-        state.bend_wheel(0.0);
         state.note_on(60);
-        state.bend_wheel(-1.0);
+        state.bend_wheel(1.0);
         state.mod_wheel(1.0);
         assert_eq!(
-            (state.selected_section, state.selected_param),
-            (Section::Env, 0)
+            (state.selected_section, state.selected_preset),
+            (Section::Presets, 0)
         );
-
-        // In the preset list, flicks load the next preset down.
-        state.note_off(60);
-        state.bend_wheel(0.0);
-        state.selected_section = Section::Presets;
-        state.bend_wheel(-1.0);
-        assert_eq!(state.selected_preset, 1);
-        assert_eq!(state.params, state.patches[1].params);
     }
 
     #[test]
