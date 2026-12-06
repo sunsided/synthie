@@ -242,7 +242,7 @@ prek run --all-files
 `crates/synthie/benches/audio.rs` measures the audio path the way a game uses it: one block in typical situations (idle, one note, all 16 voices, with and without FX, drums), callback sizes from 64 to 2048 frames, every built-in preset, a sequenced song, and offline sound-effect rendering. Throughput is in frames, so `elem/s ÷ 48 000` is the real-time factor.
 
 ```bash
-task bench                                         # or: cargo bench -p synthie
+task bench                                         # all benches; criterion flags after --
 cargo bench -p synthie -- --save-baseline main     # before a change
 cargo bench -p synthie -- --baseline main          # after it: compare
 ```
@@ -251,8 +251,8 @@ cargo bench -p synthie -- --baseline main          # after it: compare
 
 ### Fuzzing
 
-The DSP core (`SvFilter`, `Oscillator`) and `SynthParams` serialisation paths are covered by
-[`cargo-fuzz`](https://github.com/rust-fuzz/cargo-fuzz) harnesses under `fuzz/fuzz_targets/`.
+The DSP core (`SvFilter`, `Oscillator`), patch and pattern parsing, `SynthParams` serialisation and the MIDI parser are covered by
+[`cargo-fuzz`](https://github.com/rust-fuzz/cargo-fuzz) harnesses in `crates/synthie/fuzz/fuzz_targets/`, a separate cargo workspace with its own tasks under `fuzz:`.
 
 **One-time setup:**
 
@@ -261,34 +261,17 @@ cargo install cargo-fuzz
 rustup toolchain install nightly
 ```
 
-**List available targets:**
+**List, build and run targets:**
 
 ```sh
-task fuzz:targets
+task fuzz:list                                     # all targets
+task fuzz:build                                    # compile check, as in CI
+task fuzz:run TARGET=fuzz_filter_stability         # run one target with AddressSanitizer
+task fuzz:run TARGET=fuzz_midi_parse -- -max_total_time=60
+task fuzz:smoke                                    # every target for MAX_TIME seconds (default 10)
 ```
 
-Expected output:
-
-```
-fuzz_filter_stability
-fuzz_osc_safety
-fuzz_params_serde
-```
-
-**Run a target:**
-
-```sh
-task fuzz -- fuzz_filter_stability
-task fuzz -- fuzz_osc_safety
-task fuzz -- fuzz_params_serde
-```
-
-The `fuzz` task sets `RUSTFLAGS=-Z sanitizer=address` and uses the nightly toolchain automatically.
-Pass additional `cargo fuzz` flags after `--` if needed:
-
-```sh
-task fuzz -- fuzz_filter_stability -- -max_total_time=60
-```
+Flags after `--` go to libFuzzer.
 
 **Harness summary:**
 
