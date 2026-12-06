@@ -78,6 +78,7 @@ pub const MAX_CHORD_NOTES: usize = crate::audio::processor::POLYPHONY;
 /// How fast a song advances.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Tempo {
+    /// Rows advanced per minute; always finite and positive.
     rows_per_minute: f32,
 }
 
@@ -153,6 +154,8 @@ impl DrumHits {
             .filter(move |&hit| self.contains(hit))
     }
 
+    /// Position of `hit` in [`DrumHit::ALL`], which is also its bit in the
+    /// set.
     fn index(hit: DrumHit) -> usize {
         DrumHit::ALL
             .iter()
@@ -266,7 +269,10 @@ fn tokens(pattern: &str) -> impl Iterator<Item = (usize, &str)> {
 /// one note of a chord) by its byte offset and length within the token.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct CellError {
+    /// What went wrong.
     kind: ParseErrorKind,
+    /// `(byte offset, byte length)` of the offending part within the token;
+    /// `None` when the whole token is at fault.
     span: Option<(usize, usize)>,
 }
 
@@ -276,6 +282,14 @@ impl From<ParseErrorKind> for CellError {
     }
 }
 
+/// Parse one whitespace-separated token of a lane into a [`Cell`]: `.`
+/// (hold), `-` (note off), a note, arpeggio or chord, or drum hits, each
+/// optionally followed by `@index` to switch patch.
+///
+/// # Errors
+///
+/// A [`CellError`] for a malformed patch index, a patch change on a drum
+/// cell, or any error from the note, chord or drum parsers.
 fn parse_cell(token: &str) -> Result<Cell, CellError> {
     let (body, patch) = match token.split_once('@') {
         Some((body, index)) => {
@@ -308,6 +322,12 @@ fn parse_cell(token: &str) -> Result<Cell, CellError> {
     Ok(Cell { patch, action })
 }
 
+/// A drum cell such as `k+h`: kit letters (`k s h o c x lt mt ht`) joined by
+/// `+`.
+///
+/// # Errors
+///
+/// [`ParseErrorKind::UnknownToken`] for any name outside the kit.
 fn parse_drums(body: &str) -> Result<DrumHits, ParseErrorKind> {
     body.split('+')
         .map(|name| match name {
@@ -364,11 +384,12 @@ fn offset_notes<const N: usize>(
             None => return Some(Err(ParseErrorKind::NoteOutOfRange)),
         }
     }
-    #[allow(clippy::cast_possible_truncation, reason = "at most N <= 4 offsets")]
-    let count = offsets.len() as u8;
+    let count = u8::try_from(offsets.len()).ok()?;
     Some(Ok((notes, count)))
 }
 
+/// Whether any note occurs more than once in `notes`; quadratic, for the
+/// handful of notes in a chord.
 fn has_duplicates(notes: &[MidiNote]) -> bool {
     notes
         .iter()
@@ -397,8 +418,7 @@ fn parse_chord(body: &str) -> Result<Action, CellError> {
         count += 1;
         start += name.len() + 1;
     }
-    #[allow(clippy::cast_possible_truncation, reason = "at most MAX_CHORD_NOTES")]
-    let count = count as u8;
+    let count = u8::try_from(count).expect("a chord holds at most MAX_CHORD_NOTES notes");
     Ok(Action::Chord { notes, count })
 }
 
@@ -503,6 +523,9 @@ pub struct ParseError {
 }
 
 impl ParseError {
+    /// An error for `token` found at byte `offset` of `pattern`, with the
+    /// line and column worked out from the text before it. The lane index
+    /// starts at 0; [`Song::lane`] fills in the real one.
     fn new(pattern: &str, offset: usize, token: &str, kind: ParseErrorKind) -> Self {
         let before = &pattern[..offset];
         let line_start = before.rfind('\n').map_or(0, |i| i + 1);
@@ -598,7 +621,10 @@ impl Song {
 
     /// Length of one pass in seconds, without release tails.
     #[must_use]
-    #[allow(clippy::cast_precision_loss)]
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "songs are far shorter than 2^24 rows, so the row count converts exactly"
+    )]
     pub fn duration_secs(&self) -> f32 {
         self.len() as f32 * 60.0 / self.tempo.rows_per_minute
     }
@@ -607,10 +633,15 @@ impl Song {
 /// What a lane is currently holding.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 enum Sounding {
+    /// Silent: nothing to release.
     #[default]
     Nothing,
+    /// A single note held on the channel.
     Note(ChannelNo, MidiNote),
+    /// A chord held on the channel: the first `count` notes are sounding.
     Chord(ChannelNo, [MidiNote; MAX_CHORD_NOTES], u8),
+    /// An arpeggio running on the channel over its first `count` notes; the
+    /// channel's arpeggiator is enabled until it is released.
     #[cfg(feature = "arp")]
     Arp(ChannelNo, [MidiNote; MAX_ARP_NOTES], u8),
 }
@@ -627,12 +658,15 @@ enum Sounding {
 /// everything else does not.
 #[derive(Debug, Clone)]
 pub struct SongPlayer {
+    /// The song being played; its tempo can change while playing.
     song: Song,
     /// Next row to play; `song.len()` once a one-shot song has ended.
     row: usize,
     /// Fractional frames owed to the next row.
     frame_error: f64,
+    /// What each lane of the song is holding, one entry per lane.
     lanes: Vec<Sounding>,
+    /// Whether a one-shot song has ended and released its notes.
     finished: bool,
 }
 
@@ -680,6 +714,8 @@ impl SongPlayer {
         self.finished = false;
     }
 
+    /// Push the events that silence `lane` (note offs, and disabling the
+    /// arpeggiator) to `out`, and leave it [`Sounding::Nothing`].
     fn release(lane: &mut Sounding, out: &mut Vec<AudioEvent>) {
         match core::mem::take(lane) {
             Sounding::Nothing => {}
@@ -699,6 +735,8 @@ impl SongPlayer {
         }
     }
 
+    /// Push the events of the current row of every lane to `out`: patch
+    /// changes first, then each lane's action.
     fn play_row(&mut self, out: &mut Vec<AudioEvent>) {
         for (lane, state) in self.song.lanes.iter().zip(&mut self.lanes) {
             let cell = lane.rows.get(self.row).copied().unwrap_or(Cell::HOLD);
@@ -709,68 +747,91 @@ impl SongPlayer {
             {
                 out.push(AudioEvent::LoadPatchChannel(ch, Box::new(params.clone())));
             }
-            match cell.action {
-                Action::Hold => {}
-                Action::Off => Self::release(state, out),
-                Action::Note(note) => {
-                    Self::release(state, out);
-                    out.push(AudioEvent::NoteOnChannel(ch, note));
-                    *state = Sounding::Note(ch, note);
-                }
-                Action::Chord { notes, count } => {
-                    Self::release(state, out);
-                    for &note in &notes[..usize::from(count)] {
-                        out.push(AudioEvent::NoteOnChannel(ch, note));
-                    }
-                    *state = Sounding::Chord(ch, notes, count);
-                }
-                #[cfg(feature = "arp")]
-                Action::Arp { notes, count } => {
-                    Self::release(state, out);
-                    out.push(AudioEvent::ArpEnabled(ch, true));
-                    for &note in &notes[..usize::from(count)] {
-                        out.push(AudioEvent::NoteOnChannel(ch, note));
-                    }
-                    *state = Sounding::Arp(ch, notes, count);
-                }
-                #[cfg(not(feature = "arp"))]
-                Action::Arp { .. } => {}
-                Action::Drums(hits) => out.extend(hits.iter().map(AudioEvent::Drum)),
-            }
+            Self::play_action(state, ch, cell.action, out);
         }
     }
-}
 
-impl Sequencer for SongPlayer {
-    #[allow(
+    /// Push the events of `action` on channel `ch` to `out`, updating what
+    /// the lane is holding in `state`. A new note, chord or arpeggio first
+    /// releases whatever the lane held.
+    fn play_action(state: &mut Sounding, ch: ChannelNo, action: Action, out: &mut Vec<AudioEvent>) {
+        match action {
+            Action::Hold => {}
+            Action::Off => Self::release(state, out),
+            Action::Note(note) => {
+                Self::release(state, out);
+                out.push(AudioEvent::NoteOnChannel(ch, note));
+                *state = Sounding::Note(ch, note);
+            }
+            Action::Chord { notes, count } => {
+                Self::release(state, out);
+                for &note in &notes[..usize::from(count)] {
+                    out.push(AudioEvent::NoteOnChannel(ch, note));
+                }
+                *state = Sounding::Chord(ch, notes, count);
+            }
+            #[cfg(feature = "arp")]
+            Action::Arp { notes, count } => {
+                Self::release(state, out);
+                out.push(AudioEvent::ArpEnabled(ch, true));
+                for &note in &notes[..usize::from(count)] {
+                    out.push(AudioEvent::NoteOnChannel(ch, note));
+                }
+                *state = Sounding::Arp(ch, notes, count);
+            }
+            #[cfg(not(feature = "arp"))]
+            Action::Arp { .. } => {}
+            Action::Drums(hits) => out.extend(hits.iter().map(AudioEvent::Drum)),
+        }
+    }
+
+    /// Handle running off the end of the song: a looping song wraps to row
+    /// 0, a one-shot (or empty) song releases every lane and finishes.
+    ///
+    /// Returns whether there is a row left to play.
+    fn wrap_or_finish(&mut self, out: &mut Vec<AudioEvent>) -> bool {
+        let len = self.song.len();
+        if self.row < len {
+            return true;
+        }
+
+        if self.song.looped && len > 0 {
+            self.row = 0;
+            return true;
+        }
+
+        for state in &mut self.lanes {
+            Self::release(state, out);
+        }
+        self.finished = true;
+        false
+    }
+
+    /// Whole frames until the next row at `sample_rate`, at least 1,
+    /// carrying the fractional remainder over in
+    /// [`frame_error`](Self::frame_error) so rows don't drift.
+    #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
         reason = "a row is a positive number of frames well below usize::MAX"
     )]
-    fn tick(&mut self, sample_rate: f32, out: &mut Vec<AudioEvent>) -> usize {
-        if self.finished {
-            return usize::MAX;
-        }
-        let len = self.song.len();
-        if self.row >= len {
-            if self.song.looped && len > 0 {
-                self.row = 0;
-            } else {
-                for state in &mut self.lanes {
-                    Self::release(state, out);
-                }
-                self.finished = true;
-                return usize::MAX;
-            }
-        }
-
-        self.play_row(out);
-        self.row += 1;
-
+    fn frames_until_next_row(&mut self, sample_rate: f32) -> usize {
         let frames = self.song.tempo.frames_per_row(sample_rate) + self.frame_error;
         let whole = frames.floor().max(1.0);
         self.frame_error = frames - whole;
         whole as usize
+    }
+}
+
+impl Sequencer for SongPlayer {
+    fn tick(&mut self, sample_rate: f32, out: &mut Vec<AudioEvent>) -> usize {
+        if self.finished || !self.wrap_or_finish(out) {
+            return usize::MAX;
+        }
+
+        self.play_row(out);
+        self.row += 1;
+        self.frames_until_next_row(sample_rate)
     }
 
     fn is_finished(&self) -> bool {
@@ -801,6 +862,10 @@ mod tests {
         assert_eq!(note("Bb2"), MidiNote(46));
         assert_eq!(note("C-1"), MidiNote(0));
         assert_eq!(note("G9"), MidiNote(127));
+    }
+
+    #[test]
+    fn note_names_out_of_range_or_malformed() {
         assert_eq!(parse_note("G#9"), Err(ParseErrorKind::NoteOutOfRange));
         assert_eq!(parse_note("Cb-1"), Err(ParseErrorKind::NoteOutOfRange));
         // Found by fuzzing: overflowed `(octave + 1) * 12`.

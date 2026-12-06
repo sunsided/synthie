@@ -8,8 +8,7 @@ use crate::params::ChannelNo;
 use crate::pattern::{ParseError, Song, Tempo};
 use crate::presets::sid::Preset;
 
-// ─── Lazy Jones ──────────────────────────────────────────────────────────────
-
+/// One empty bar: sixteen rests.
 const REST: &str = ". . . . . . . . . . . . . . . .";
 
 /// The melody of the hook: B4 D5 E5 F#5 climbing out of the bass line.
@@ -67,6 +66,11 @@ pub fn lazy_jones() -> Song {
     try_lazy_jones().expect("the built-in Lazy Jones song is valid")
 }
 
+/// Builds [`lazy_jones`], surfacing pattern errors instead of panicking.
+///
+/// # Errors
+///
+/// Returns the [`ParseError`] of the first lane that does not parse.
 fn try_lazy_jones() -> Result<Song, ParseError> {
     let lead = [LEAD, LEAD].concat();
     let bass = [&BASS[..], &BASS[..3], &[BASS_END]].concat();

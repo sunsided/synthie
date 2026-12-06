@@ -77,11 +77,19 @@ const SILENCE: f32 = 1e-5;
 ///
 /// `N` is the number of synthesis channels, `S` an optional [`Sequencer`].
 pub struct SynthSoundData<S = (), const N: usize = NUM_CHANNELS> {
+    /// Starting patch of each channel, in channel order; at most `N`.
+    /// Channels past the end start on the default patch.
     patches: Vec<SynthParams>,
+    /// Drives the synth sample-accurately; `()` for none.
     sequencer: S,
+    /// Starting volume of the sound (default: 0 dB).
     volume: Value<Decibels>,
+    /// Master gain for [`SynthProcessor::set_master_gain`]; `None` keeps the
+    /// processor's default.
     master_gain: Option<f32>,
+    /// Polyphony normalization for the processor.
     voice_normalization: VoiceNormalization,
+    /// Capacity of the handle-to-audio-thread event queue; never zero.
     event_capacity: usize,
 }
 
@@ -224,11 +232,17 @@ impl<S: Sequencer + Send + 'static, const N: usize> SoundData for SynthSoundData
 /// State shared between the handle and the sound.
 #[derive(Debug)]
 struct Shared {
+    /// The sound's [`PlaybackState`] as of the last render block, encoded
+    /// by [`encode_state`].
     state: AtomicU8,
+    /// Set when the [`SynthHandle`] is dropped, which ends the sound.
     handle_dropped: AtomicBool,
+    /// Whether the processor was idle as of the last render block; `true`
+    /// before the first block.
     idle: AtomicBool,
 }
 
+/// Encode `state` for [`Shared::state`]; [`decode_state`] inverts it.
 fn encode_state(state: PlaybackState) -> u8 {
     match state {
         PlaybackState::Playing => 0,
@@ -241,6 +255,8 @@ fn encode_state(state: PlaybackState) -> u8 {
     }
 }
 
+/// Decode a [`Shared::state`] value written by [`encode_state`]; unknown
+/// values decode as [`PlaybackState::Stopped`].
 fn decode_state(state: u8) -> PlaybackState {
     match state {
         0 => PlaybackState::Playing,
@@ -256,8 +272,11 @@ fn decode_state(state: u8) -> PlaybackState {
 /// A pause, resume or stop request.
 #[derive(Debug, Clone, Copy)]
 enum PlaybackCommand {
+    /// Fade out over the tween, then pause.
     Pause(Tween),
+    /// Fade back in over the tween; ignored unless pausing or paused.
     Resume(Tween),
+    /// Fade out over the tween, then stop for good.
     Stop(Tween),
 }
 
@@ -267,9 +286,13 @@ enum PlaybackCommand {
 /// sounds.
 #[derive(Debug)]
 pub struct SynthHandle {
+    /// Sending end of the lock-free event queue to the audio thread.
     events: rtrb::Producer<AudioEvent>,
+    /// Volume changes for the sound; the latest write wins.
     volume: CommandWriter<ValueChangeCommand<Decibels>>,
+    /// Pause, resume and stop requests; the latest write wins.
     playback: CommandWriter<PlaybackCommand>,
+    /// State published by the sound, and the drop flag it watches.
     shared: Arc<Shared>,
 }
 
@@ -388,25 +411,41 @@ impl Drop for SynthHandle {
 /// What the sound needs to build its processor once the sample rate is
 /// known.
 struct Setup<S> {
+    /// Starting patch of each channel, in channel order.
     patches: Vec<SynthParams>,
+    /// The sequencer to hand to the [`SequencedProcessor`].
     sequencer: S,
 }
 
 /// The kira [`Sound`] that renders the synth.
 struct SynthSound<S, const N: usize> {
+    /// The processor; `None` until the first block reveals the sample rate.
     synth: Option<SequencedProcessor<N, S>>,
+    /// What to build [`synth`](Self::synth) from; `Some` exactly while it
+    /// is still to be (re)built.
     setup: Option<Setup<S>>,
+    /// Master gain for the processor; `None` keeps its default.
     master_gain: Option<f32>,
+    /// Polyphony normalization for the processor.
     voice_normalization: VoiceNormalization,
+    /// Receiving end of the event queue from the [`SynthHandle`].
     events: rtrb::Consumer<AudioEvent>,
+    /// Events taken from the queue for the current block; preallocated to
+    /// the queue capacity so draining never allocates.
     drained: Vec<AudioEvent>,
+    /// Mono render buffer for one chunk of [`CHUNK`] frames.
     scratch: [f32; CHUNK],
+    /// The sound's volume, as set by [`SynthHandle::set_volume`].
     volume: Parameter<Decibels>,
+    /// Volume changes from the handle.
     volume_rx: CommandReader<ValueChangeCommand<Decibels>>,
     /// Pause/resume/stop fade.
     fade: Parameter<Decibels>,
+    /// Pause, resume and stop requests from the handle.
     playback_rx: CommandReader<PlaybackCommand>,
+    /// Current playback state; published to [`Shared::state`] every block.
     state: PlaybackState,
+    /// State published to the handle, and its drop flag.
     shared: Arc<Shared>,
 }
 
@@ -444,6 +483,8 @@ impl<S: Sequencer + Send + 'static, const N: usize> SynthSound<S, N> {
         self.synth.as_mut().expect("synth was just built")
     }
 
+    /// Apply the latest volume change, and the latest pause, resume or stop
+    /// request unless the sound is already stopping.
     fn read_commands(&mut self) {
         self.volume.read_command(&mut self.volume_rx);
         if matches!(self.state, PlaybackState::Stopping | PlaybackState::Stopped) {
@@ -483,16 +524,22 @@ impl<S: Sequencer + Send + 'static, const N: usize> SynthSound<S, N> {
     }
 }
 
-#[allow(
-    clippy::cast_possible_truncation,
-    reason = "channel indices are < N, which is small"
-)]
+/// The channel with index `i`.
+///
+/// # Panics
+///
+/// Panics if `i` does not fit a `u8`; callers pass indices below `N`, the
+/// number of channels, which is small.
 fn channel(i: usize) -> ChannelNo {
-    ChannelNo(i as u8)
+    ChannelNo(u8::try_from(i).expect("channel indices are below N, which is small"))
 }
 
 impl<S: Sequencer + Send + 'static, const N: usize> Sound for SynthSound<S, N> {
-    #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_precision_loss,
+        reason = "block lengths are far below 2^24 frames and sample rates fit an f32"
+    )]
     fn process(&mut self, out: &mut [Frame], dt: f64, info: &Info) {
         self.read_commands();
         if !self.state.is_advancing() {
@@ -547,6 +594,7 @@ impl<S: Sequencer + Send + 'static, const N: usize> Sound for SynthSound<S, N> {
 }
 
 impl<S, const N: usize> SynthSound<S, N> {
+    /// Publish the playback state and idleness for the handle to read.
     fn publish(&self) {
         self.shared
             .state
@@ -556,6 +604,7 @@ impl<S, const N: usize> SynthSound<S, N> {
     }
 }
 
+/// Linear interpolation from `a` (at `t = 0`) to `b` (at `t = 1`).
 fn lerp(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
 }
@@ -614,7 +663,10 @@ mod tests {
     }
 
     /// What the plain processor renders for the same setup.
-    #[allow(clippy::cast_possible_truncation)]
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "the 44.1 kHz test rate is exact in f32"
+    )]
     fn reference(frames: usize) -> Vec<f32> {
         let mut processor = SynthProcessor::<NUM_CHANNELS>::new(SR as f32);
         let loads: Vec<_> = patches()

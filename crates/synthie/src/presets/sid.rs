@@ -98,7 +98,10 @@ impl Preset {
 
     /// The preset's parameters.
     #[must_use]
-    #[allow(clippy::too_many_lines)] // one patch per arm; splitting them up hides the bank
+    #[expect(
+        clippy::too_many_lines,
+        reason = "a flat table with one patch per arm; splitting it would scatter the bank"
+    )]
     pub fn params(self) -> SynthParams {
         match self {
             Preset::C64Bass => SynthParams {
