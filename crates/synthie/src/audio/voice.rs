@@ -15,6 +15,15 @@ use crate::params::{MidiNote, RingModMode, SfxParams, SynthParams};
 /// slide from overflowing; the final frequency is clamped below Nyquist anyway.
 const MAX_SLIDE_OCTAVES: f32 = 10.0;
 
+/// Largest pitch bend either way, in semitones.
+pub const MAX_BEND_SEMITONES: f32 = 24.0;
+
+/// Vibrato rate in Hz.
+pub const VIBRATO_HZ: f32 = 5.5;
+
+/// Vibrato swing either way at full depth, in semitones.
+pub const MAX_VIBRATO_SEMITONES: f32 = 1.0;
+
 /// Per-sample modulation accumulator.
 ///
 /// All modulation sources (LFOs, envelopes) write additively into these slots.
@@ -85,6 +94,12 @@ pub struct Voice {
     /// Samples since note-on or the last sound-effect repeat; drives the
     /// slide, pitch jump and pulse-width sweep in `params.sfx`.
     sfx_samples: u32,
+    /// Pitch-bend offset in octaves, see [`Voice::set_pitch_bend`].
+    pitch_bend_oct: f32,
+    /// Vibrato depth in `0.0..=1.0`, see [`Voice::set_vibrato`].
+    vibrato_depth: f32,
+    /// Vibrato phase in cycles, `0.0..1.0`.
+    vibrato_phase: f32,
 }
 
 impl Default for Voice {
@@ -113,6 +128,37 @@ impl Voice {
             pitch_env: Envelope::default(),
             glide_coeff: 0.0,
             sfx_samples: 0,
+            pitch_bend_oct: 0.0,
+            vibrato_depth: 0.0,
+            vibrato_phase: 0.0,
+        }
+    }
+
+    /// Set the vibrato depth in `0.0..=1.0` (clamped; a non-finite value is
+    /// ignored): a [`VIBRATO_HZ`] wobble of up to ±[`MAX_VIBRATO_SEMITONES`].
+    /// Kept across notes until changed.
+    pub fn set_vibrato(&mut self, depth: f32) {
+        if depth.is_finite() {
+            self.vibrato_depth = depth.clamp(0.0, 1.0);
+        }
+    }
+
+    /// Advance the vibrato by one sample; returns the pitch-bend plus
+    /// vibrato offset in octaves.
+    fn performance_step(&mut self, sample_rate: f32) -> f32 {
+        if self.vibrato_depth == 0.0 {
+            return self.pitch_bend_oct;
+        }
+        self.vibrato_phase = (self.vibrato_phase + VIBRATO_HZ / sample_rate).fract();
+        let wobble = crate::math::sinf(core::f32::consts::TAU * self.vibrato_phase);
+        self.pitch_bend_oct + wobble * self.vibrato_depth * MAX_VIBRATO_SEMITONES / 12.0
+    }
+
+    /// Bend the voice by `semitones`, clamped to ±[`MAX_BEND_SEMITONES`];
+    /// a non-finite value is ignored. Kept across notes until changed.
+    pub fn set_pitch_bend(&mut self, semitones: f32) {
+        if semitones.is_finite() {
+            self.pitch_bend_oct = semitones.clamp(-MAX_BEND_SEMITONES, MAX_BEND_SEMITONES) / 12.0;
         }
     }
 
@@ -245,11 +291,10 @@ impl Voice {
             return 0.0;
         }
 
-        // Pitch modulation (vibrato, pitch env, slide, jump), kept below
-        // Nyquist so the oscillator's phase wraps at most once per sample.
-        let final_freq = (freq
-            * crate::math::powf(2.0_f32, bus.pitch * 0.1 + slide_oct + jump_oct))
-        .min(sample_rate * 0.45);
+        // Pitch modulation (vibrato, pitch env, slide, jump, bend), kept
+        // below Nyquist so the oscillator's phase wraps at most once per sample.
+        let pitch_oct = bus.pitch * 0.1 + slide_oct + jump_oct + self.performance_step(sample_rate);
+        let final_freq = (freq * crate::math::powf(2.0_f32, pitch_oct)).min(sample_rate * 0.45);
 
         // Pulse width modulation and sweep
         let pw = (params.osc.pulse_width + sfx.pw_sweep * t + bus.pw * 0.4).clamp(0.05, 0.95);
@@ -666,9 +711,15 @@ mod tests {
 
     /// Fundamental of `params` playing A4, estimated from upward zero
     /// crossings over one second.
-    #[allow(clippy::cast_precision_loss)]
     fn measured_hz(params: &SynthParams) -> f32 {
+        measured_bent_hz(params, 0.0)
+    }
+
+    /// Like [`measured_hz`], with the voice bent by `semitones`.
+    #[allow(clippy::cast_precision_loss)] // under 50 000 crossings
+    fn measured_bent_hz(params: &SynthParams, semitones: f32) -> f32 {
         let mut voice = Voice::new();
+        voice.set_pitch_bend(semitones);
         voice.note_on(MidiNote::A4, params, 44100.0);
         // Skip the attack, then count crossings over one second.
         for _ in 0..4410 {
@@ -684,6 +735,42 @@ mod tests {
             prev = s;
         }
         crossings as f32
+    }
+
+    #[test]
+    fn pitch_bend_shifts_the_pitch_and_ignores_garbage() {
+        let mut params = SynthParams::default();
+        params.osc.waveform = Waveform::Sine;
+        params.osc2.osc2_mix = 0.0;
+        params.filter.cutoff = 18_000.0;
+        params.lfo.lfo_depth = 0.0;
+        for (semitones, expected) in [(12.0, 880.0), (-12.0, 220.0), (f32::NAN, 440.0)] {
+            let hz = measured_bent_hz(&params, semitones);
+            assert!(
+                (hz - expected).abs() <= 2.0,
+                "bend {semitones}: expected ~{expected} Hz, measured {hz} Hz"
+            );
+        }
+    }
+
+    #[test]
+    fn vibrato_wobbles_the_pitch_around_the_note() {
+        let mut voice = Voice::new();
+        voice.set_vibrato(1.0);
+        let wobble: Vec<f32> = (0..8_000)
+            .map(|_| voice.performance_step(44_100.0))
+            .collect();
+        let (lo, hi) = wobble
+            .iter()
+            .fold((f32::MAX, f32::MIN), |(lo, hi), &w| (lo.min(w), hi.max(w)));
+        let swing = MAX_VIBRATO_SEMITONES / 12.0;
+        assert!(
+            (hi - swing).abs() < 1e-3 && (lo + swing).abs() < 1e-3,
+            "{lo}..{hi}"
+        );
+        voice.set_vibrato(f32::NAN);
+        voice.set_vibrato(0.0);
+        assert!(voice.performance_step(44_100.0).abs() < f32::EPSILON);
     }
 
     #[test]

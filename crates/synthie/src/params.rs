@@ -984,6 +984,17 @@ pub enum AudioEvent {
     /// Enable or disable the arpeggiator on the given channel at runtime.
     #[cfg(feature = "arp")]
     ArpEnabled(ChannelNo, bool),
+    /// Bend every note of the given channel, sounding and future, by this
+    /// many semitones (`0.0` is no bend), as a pitch-bend wheel does.
+    /// Clamped to ±24; a non-finite value is ignored.
+    PitchBend(ChannelNo, f32),
+    /// Trigger a one-shot drum hit at a velocity in `0.0..=1.0` that scales
+    /// its level (clamped; a non-finite value plays at full velocity).
+    DrumVelocity(DrumHit, f32),
+    /// Vibrato depth of the given channel in `0.0..=1.0` (clamped; a
+    /// non-finite value is ignored), as a modulation wheel sets it: a
+    /// 5.5 Hz pitch wobble of up to ±1 semitone on every note.
+    Vibrato(ChannelNo, f32),
 }
 
 #[cfg(test)]

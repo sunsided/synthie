@@ -3,7 +3,7 @@
 
 use crossbeam_channel::Sender;
 use synthie::param::{Param, ParamKind};
-use synthie::params::{AudioEvent, MidiNote, Patch, SynthParams};
+use synthie::params::{AudioEvent, ChannelNo, DrumHit, MidiNote, Patch, SynthParams};
 use synthie::presets::sid;
 use synthie::sfx::{self, SfxKind};
 use synthie_ui::Modal;
@@ -128,6 +128,38 @@ impl SfxAction {
     }
 }
 
+/// Number of controller knobs that turn the focused section's rows; the
+/// knobs after them have fixed jobs, see [`AppState::turn_knob`].
+pub const ROW_KNOBS: usize = 4;
+
+/// Semitones the pitch bend wheel bends at full throw, the General MIDI
+/// default.
+pub const BEND_RANGE: f32 = 2.0;
+
+/// Turns a wheel or joystick axis into one-shot navigation steps: it fires
+/// once when pushed past 75 % of full throw, and again only after coming
+/// back under 25 %.
+#[derive(Debug, Default)]
+struct Flick {
+    /// Fired and not yet back near the centre.
+    fired: bool,
+}
+
+impl Flick {
+    /// The axis moved to `deflection` (`0.0..=1.0` away from centre);
+    /// whether this is a flick.
+    #[cfg_attr(any(not(feature = "midi"), target_arch = "wasm32"), allow(dead_code))]
+    fn fired(&mut self, deflection: f32) -> bool {
+        if self.fired {
+            self.fired = deflection >= 0.25;
+            false
+        } else {
+            self.fired = deflection > 0.75;
+            self.fired
+        }
+    }
+}
+
 /// Number of computer-keyboard piano keys: two rows of one octave each.
 pub const PIANO_KEY_COUNT: usize = 24;
 
@@ -144,6 +176,19 @@ pub struct AppState {
     /// Note started by each computer-keyboard piano key (two octaves), so a
     /// release turns off that note even if the octave changed meanwhile.
     key_notes: [Option<MidiNote>; PIANO_KEY_COUNT],
+    /// Whether the sustain pedal is down.
+    sustain: bool,
+    /// Notes released while the sustain pedal is down, still sounding until
+    /// it comes up.
+    sustained: Vec<MidiNote>,
+    /// Number of controller knobs seen turning so far; marks their rows.
+    pub knob_count: usize,
+    /// Flick detector of the pitch bend wheel (MPK mini Play: joystick
+    /// left/right).
+    stick_x: Flick,
+    /// Flick detector of the modulation wheel (MPK mini Play: joystick
+    /// up or down).
+    stick_y: Flick,
     /// Current keyboard octave (piano keys map to this octave and octave+1).
     pub octave: i8,
     /// Name of the currently loaded patch, shown in the title.
@@ -194,6 +239,11 @@ impl AppState {
             selected_param: 0,
             held_notes: Vec::new(),
             key_notes: [None; PIANO_KEY_COUNT],
+            sustain: false,
+            sustained: Vec::new(),
+            knob_count: 0,
+            stick_x: Flick::default(),
+            stick_y: Flick::default(),
             octave: 4,
             current_patch_name,
             patches,
@@ -228,7 +278,162 @@ impl AppState {
         let midi = midi.into();
         self.held_notes.retain(|&n| n != midi);
         self.held_notes.push(midi);
+        self.sustained.retain(|&n| n != midi);
+        self.follow_note(midi);
         self.send(AudioEvent::NoteOn(midi));
+    }
+
+    /// Shift the keyboard octave the least needed for the piano strip
+    /// (C of `octave` up two octaves, see `draw_keyboard`) to show `midi`,
+    /// as played on a MIDI keyboard.
+    fn follow_note(&mut self, midi: MidiNote) {
+        let note = i32::from(midi.0);
+        let low = (i32::from(self.octave) + 1) * 12;
+        let octave = if note < low {
+            note / 12 - 1
+        } else if note > low + 24 {
+            (note - 24 + 11) / 12 - 1
+        } else {
+            return;
+        };
+        self.octave = i8::try_from(octave.clamp(0, 8)).unwrap_or(self.octave);
+    }
+
+    /// A key playing `midi` came up: release the note, or keep it sounding
+    /// until the sustain pedal comes up.
+    pub fn note_release(&mut self, midi: impl Into<MidiNote>) {
+        let midi = midi.into();
+        if self.sustain {
+            if self.held_notes.contains(&midi) && !self.sustained.contains(&midi) {
+                self.sustained.push(midi);
+            }
+        } else {
+            self.note_off(midi);
+        }
+    }
+
+    /// Sustain pedal went down or up; up releases every sustained note.
+    // Only MIDI input drives this.
+    #[cfg_attr(any(not(feature = "midi"), target_arch = "wasm32"), allow(dead_code))]
+    pub fn set_sustain(&mut self, down: bool) {
+        self.sustain = down;
+        if !down {
+            for midi in std::mem::take(&mut self.sustained) {
+                self.note_off(midi);
+            }
+        }
+    }
+
+    /// Trigger a one-shot drum hit at `velocity` in `0.0..=1.0`.
+    // Only MIDI input drives this.
+    #[cfg_attr(any(not(feature = "midi"), target_arch = "wasm32"), allow(dead_code))]
+    pub fn drum(&self, hit: DrumHit, velocity: f32) {
+        self.send(AudioEvent::DrumVelocity(hit, velocity));
+    }
+
+    /// Rows of the focused section the controller knobs turn: the cursor
+    /// row first, then the adjustable rows below it.
+    pub fn knob_rows(&self) -> impl Iterator<Item = usize> + use<> {
+        let section = self.selected_section;
+        (self.selected_param..section.param_count())
+            .filter(move |&row| row_param(section, row).is_some())
+    }
+
+    /// Controller knob `knob` (0-based) turned to `t` in `0.0..=1.0`.
+    ///
+    /// The first [`ROW_KNOBS`] knobs (Akai MPK mini bank A) set the
+    /// parameter on their row (see [`AppState::knob_rows`]) to that point of
+    /// its range. The next ones (bank B) are fixed: preset, OSC waveform,
+    /// filter cutoff, volume.
+    // Only MIDI input drives this.
+    #[cfg_attr(any(not(feature = "midi"), target_arch = "wasm32"), allow(dead_code))]
+    pub fn turn_knob(&mut self, knob: usize, t: f32) {
+        match knob.checked_sub(ROW_KNOBS) {
+            None => self.turn_row_knob(knob, t),
+            Some(0) => self.select_preset_at(t),
+            Some(1) => self.set_param_fraction(Param::OscWaveform, false, t),
+            Some(2) => self.set_param_fraction(Param::FilterCutoff, true, t),
+            Some(3) => self.set_param_fraction(Param::Volume, false, t),
+            Some(_) => {}
+        }
+    }
+
+    /// Row knob `knob` turned to `t`, see [`AppState::turn_knob`].
+    #[cfg_attr(any(not(feature = "midi"), target_arch = "wasm32"), allow(dead_code))]
+    fn turn_row_knob(&mut self, knob: usize, t: f32) {
+        self.knob_count = self.knob_count.max(knob + 1);
+        let Some(row) = self.knob_rows().nth(knob) else {
+            return;
+        };
+        let Some((param, step)) = row_param(self.selected_section, row) else {
+            return;
+        };
+        self.set_param_fraction(param, matches!(step, Step::Scale(..)), t);
+    }
+
+    /// Preset knob turned to `t`: load the preset at that point of the list,
+    /// once per preset, so knob jitter keeps edits made since.
+    #[cfg_attr(any(not(feature = "midi"), target_arch = "wasm32"), allow(dead_code))]
+    fn select_preset_at(&mut self, t: f32) {
+        #[allow(
+            clippy::cast_precision_loss,
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss
+        )] // a few dozen presets; `t` is in 0..=1
+        let idx = (t * (self.patches.len().saturating_sub(1)) as f32).round() as usize;
+        if idx != self.selected_preset {
+            self.load_preset(idx);
+        }
+    }
+
+    /// Pitch bend wheel moved to `t` in `-1.0..=1.0`: bend every note by
+    /// up to [`BEND_RANGE`]. With no note sounding, a flick all the way
+    /// (see [`Flick`]) goes to the previous or next section.
+    // Only MIDI input drives this.
+    #[cfg_attr(any(not(feature = "midi"), target_arch = "wasm32"), allow(dead_code))]
+    pub fn bend_wheel(&mut self, t: f32) {
+        self.send(AudioEvent::PitchBend(ChannelNo::DEFAULT, t * BEND_RANGE));
+        if self.stick_x.fired(t.abs()) && self.held_notes.is_empty() {
+            if t > 0.0 {
+                self.next_section();
+            } else {
+                self.prev_section();
+            }
+        }
+    }
+
+    /// Modulation wheel moved to `t` in `0.0..=1.0`: set the vibrato depth.
+    /// With no note sounding, a flick all the way (see [`Flick`]) moves the
+    /// cursor a row down, wrapping; in the preset list it loads the next
+    /// preset. Only one direction: the Akai MPK mini Play's joystick sends
+    /// the same values up and down.
+    // Only MIDI input drives this.
+    #[cfg_attr(any(not(feature = "midi"), target_arch = "wasm32"), allow(dead_code))]
+    pub fn mod_wheel(&mut self, t: f32) {
+        self.send(AudioEvent::Vibrato(ChannelNo::DEFAULT, t));
+        if !self.stick_y.fired(t) || !self.held_notes.is_empty() {
+            return;
+        }
+        if self.selected_section == Section::Presets {
+            self.load_preset((self.selected_preset + 1) % self.patches.len().max(1));
+        } else {
+            self.next_param();
+        }
+    }
+
+    /// Set `param` to point `t` (`0.0..=1.0`) of its range; `curved`
+    /// (cubic) gives rates and cutoffs fine control at the low end.
+    #[cfg_attr(any(not(feature = "midi"), target_arch = "wasm32"), allow(dead_code))]
+    fn set_param_fraction(&mut self, param: Param, curved: bool, t: f32) {
+        #[allow(clippy::cast_precision_loss)] // a handful of variants
+        let value = match param.kind() {
+            ParamKind::Float { min, max } if curved => min + (max - min) * t.powi(3),
+            ParamKind::Float { min, max } => min + (max - min) * t,
+            ParamKind::Choice(names) => t * (names.len() - 1) as f32,
+            ParamKind::Toggle => t,
+        };
+        param.set(&mut self.params, value);
+        self.push_params();
     }
 
     /// Record a note-off and forward it to the audio thread.
@@ -265,13 +470,14 @@ impl AppState {
             .get_mut(usize::from(key))
             .and_then(Option::take);
         if let Some(midi) = started {
-            self.note_off(midi);
+            self.note_release(midi);
         }
     }
 
     /// Send a panic event (all notes off, voice reset) to the audio thread.
     pub fn panic_all_notes(&mut self) {
         self.held_notes.clear();
+        self.sustained.clear();
         self.key_notes = [None; PIANO_KEY_COUNT];
         self.send(AudioEvent::Panic);
     }
@@ -891,6 +1097,123 @@ mod tests {
     fn state() -> AppState {
         let (tx, _rx) = crossbeam_channel::unbounded();
         AppState::new(tx)
+    }
+
+    #[test]
+    fn sustain_holds_released_notes_until_the_pedal_comes_up() {
+        let (tx, rx) = crossbeam_channel::unbounded();
+        let mut state = AppState::new(tx);
+        state.set_sustain(true);
+        state.note_on(60);
+        state.note_release(60);
+        // Played again while sustained, then released again: one note-off.
+        state.note_on(60);
+        state.note_release(60);
+        state.note_on(64);
+        assert_eq!(state.held_notes, [MidiNote(60), MidiNote(64)]);
+        let offs = |rx: &crossbeam_channel::Receiver<AudioEvent>| {
+            rx.try_iter()
+                .filter(|e| matches!(e, AudioEvent::NoteOff(_)))
+                .count()
+        };
+        assert_eq!(offs(&rx), 0);
+
+        state.set_sustain(false);
+        assert_eq!(state.held_notes, [MidiNote(64)]);
+        assert_eq!(offs(&rx), 1);
+    }
+
+    #[test]
+    fn joystick_flicks_navigate_only_while_no_note_sounds() {
+        let mut state = state();
+        assert_eq!(
+            (state.selected_section, state.selected_param),
+            (Section::Osc, 0)
+        );
+        // Up or down, held, back to centre, again: two rows.
+        for t in [0.5, 1.0, 0.9, 0.0, 1.0] {
+            state.mod_wheel(t);
+        }
+        assert_eq!(state.selected_param, 2);
+        state.mod_wheel(0.0);
+        state.bend_wheel(1.0);
+        assert_eq!(state.selected_section, Section::Env);
+        state.bend_wheel(0.0);
+        state.bend_wheel(-1.0);
+        state.bend_wheel(0.0);
+        state.bend_wheel(-1.0);
+        assert_eq!(state.selected_section, Section::Presets);
+
+        // In the preset list, flicks load the next preset, wrapping.
+        state.bend_wheel(0.0);
+        let last = state.patches.len() - 1;
+        state.load_preset(last);
+        state.mod_wheel(1.0);
+        assert_eq!(state.selected_preset, 0);
+        assert_eq!(state.params, state.patches[0].params);
+
+        // While playing, the stick only bends.
+        state.mod_wheel(0.0);
+        state.note_on(60);
+        state.bend_wheel(1.0);
+        state.mod_wheel(1.0);
+        assert_eq!(
+            (state.selected_section, state.selected_preset),
+            (Section::Presets, 0)
+        );
+    }
+
+    #[test]
+    fn bank_b_knobs_pick_preset_waveform_cutoff_and_volume() {
+        let mut state = state();
+        let last = state.patches.len() - 1;
+        state.turn_knob(ROW_KNOBS, 1.0);
+        assert_eq!(state.selected_preset, last);
+        assert_eq!(state.params, state.patches[last].params);
+        state.turn_knob(ROW_KNOBS + 1, 0.0);
+        assert_eq!(Param::OscWaveform.get(&state.params), 0.0);
+        state.turn_knob(ROW_KNOBS + 2, 1.0);
+        assert!((state.params.filter.cutoff - 18_000.0).abs() < 1e-3);
+        state.turn_knob(ROW_KNOBS + 3, 0.5);
+        assert!((state.params.global.volume - 0.5).abs() < 1e-6);
+        // Jitter on the preset knob keeps the edits.
+        state.turn_knob(ROW_KNOBS, 0.999);
+        assert!((state.params.global.volume - 0.5).abs() < 1e-6);
+        assert_eq!(state.knob_count, 0);
+    }
+
+    #[test]
+    fn notes_off_the_piano_strip_shift_the_octave_just_enough() {
+        let mut state = state();
+        assert_eq!(state.octave, 4); // strip C4 (60) to C6 (84)
+        state.note_on(48); // MPK mini default: C3 to C5
+        assert_eq!(state.octave, 3);
+        state.note_on(72);
+        assert_eq!(state.octave, 3);
+        state.note_on(85); // strip C5 (72) to C7 (96)
+        assert_eq!(state.octave, 5);
+        state.note_on(0);
+        assert_eq!(state.octave, 0);
+    }
+
+    #[test]
+    fn knobs_turn_the_cursor_row_and_the_rows_below_it() {
+        let mut state = state();
+        state.selected_section = Section::Filter;
+        state.selected_param = 1;
+        state.turn_knob(0, 1.0);
+        state.turn_knob(1, 0.0);
+        state.turn_knob(2, 0.5);
+        state.turn_knob(3, 1.0); // past the last row: no-op
+        assert!((state.params.filter.cutoff - 18_000.0).abs() < 1e-3);
+        assert!(state.params.filter.resonance.abs() < 1e-6);
+        assert_eq!(state.knob_count, 4);
+        assert_eq!(state.knob_rows().collect::<Vec<_>>(), [1, 2, 3]);
+
+        // Separator rows are skipped.
+        state.selected_section = Section::Osc;
+        state.selected_param = 3;
+        assert_eq!(state.knob_rows().take(2).collect::<Vec<_>>(), [3, 5]);
     }
 
     #[test]

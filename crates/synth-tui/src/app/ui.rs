@@ -184,10 +184,20 @@ fn draw_section(frame: &mut Frame, area: Rect, state: &AppState, section: Sectio
     }
 
     let meter_w = usize::from(inner.width).saturating_sub(2 + LABEL_W + 1 + VALUE_W + 2);
+    // Knob number (1-based) per row, for the rows a MIDI controller turns.
+    let mut knobs = vec![None; rows.len()];
+    for (knob, row) in (1..=state.knob_count).zip(state.knob_rows()) {
+        if let Some(slot) = knobs.get_mut(row) {
+            *slot = Some(knob);
+        }
+    }
     let items: Vec<ListItem> = rows
         .iter()
+        .zip(knobs)
         .enumerate()
-        .map(|(i, row)| ListItem::new(param_line(row, i == state.selected_param, meter_w)))
+        .map(|(i, (row, knob))| {
+            ListItem::new(param_line(row, i == state.selected_param, knob, meter_w))
+        })
         .collect();
     let mut list_state = ListState::default().with_selected(Some(state.selected_param));
     frame.render_stateful_widget(
@@ -210,8 +220,14 @@ fn summary_line(rows: &[ParamRow]) -> Line<'static> {
     Line::from(spans)
 }
 
-/// One row of an expanded section: cursor, label, value, gauge.
-fn param_line(row: &ParamRow, selected: bool, meter_w: usize) -> Line<'static> {
+/// One row of an expanded section: cursor, label, value, gauge, and the
+/// number of the MIDI knob that turns it.
+fn param_line(
+    row: &ParamRow,
+    selected: bool,
+    knob: Option<usize>,
+    meter_w: usize,
+) -> Line<'static> {
     if row.is_separator() {
         return Line::from(vec![
             Span::styled("  ── ", fg(FAINT)),
@@ -220,10 +236,10 @@ fn param_line(row: &ParamRow, selected: bool, meter_w: usize) -> Line<'static> {
         ]);
     }
 
-    let cursor = if selected {
-        Span::styled("▶ ", bold(MAGENTA))
-    } else {
-        Span::raw("  ")
+    let cursor = match knob {
+        _ if selected => Span::styled("▶ ", bold(MAGENTA)),
+        Some(knob) => Span::styled(format!("{knob} "), fg(FAINT)),
+        None => Span::raw("  "),
     };
     let (label_style, value_style) = if selected {
         (bold(YELLOW), bold(FG))
