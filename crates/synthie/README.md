@@ -29,7 +29,7 @@ A Rust synthesizer engine library with polyphonic voices, ADSR envelopes, state-
 
 ## Quick Start
 
-```rust
+```rust,no_run
 use synthie::audio::engine::setup_audio;
 use synthie::params::{AudioEvent, MidiNote};
 
@@ -44,7 +44,7 @@ fn main() -> anyhow::Result<()> {
 }
 ```
 
-See [`examples/`](examples/) for full usage.
+See [`examples/`](https://github.com/sunsided/synthie/tree/main/crates/synthie/examples) for full usage.
 
 ## Bring Your Own Audio Backend
 
@@ -89,6 +89,7 @@ synth.set_volume(-6.0, Tween::default());
 sample-accurately through the same `Sequencer` trait:
 
 ```rust
+# fn main() -> Result<(), Box<dyn std::error::Error>> {
 use synthie::params::ChannelNo;
 use synthie::pattern::{Song, SongPlayer, Tempo};
 
@@ -98,6 +99,8 @@ let song = Song::new(Tempo::bpm(152.0, 2))
     .lane(ChannelNo(1), "E2 E2 E2 E2 G2 A2 . . | E2 . . . - . . .")?
     .lane(ChannelNo(3), "k+c h s h k k s h | k h s h k k s o")?;
 let player = SongPlayer::new(song); // hand to any host as a Sequencer
+# Ok(())
+# }
 ```
 
 Chord cells play several notes from one lane on the lane's channel, e.g. a
@@ -116,7 +119,7 @@ note-offs, drum hits, chip arpeggios, patch changes).
 
 ## Terminal UI
 
-The [`synth-tui`](../synth-tui/) crate provides a full ratatui-based terminal UI. See the [repository root](https://github.com/sunsided/synthie) for screenshots.
+The [`synth-tui`](https://github.com/sunsided/synthie/tree/main/crates/synth-tui) crate provides a full ratatui-based terminal UI. See the [repository root](https://github.com/sunsided/synthie) for screenshots.
 
 ## License
 
