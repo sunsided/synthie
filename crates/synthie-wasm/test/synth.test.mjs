@@ -175,6 +175,12 @@ describe("scheduling", () => {
     });
   }
 
+  test("rejects an unknown drum name", () => {
+    const synth = new Synth(SAMPLE_RATE);
+    assert.throws(() => synth.drum("kik"), /unknown drum hit/);
+    assert.equal(synth.pendingEvents, 0);
+  });
+
   test("the queue holds at most 4096 events, and says so", () => {
     const synth = new Synth(SAMPLE_RATE);
     for (let i = 0; i < 4096; i++) synth.drum("kick", i * 10);

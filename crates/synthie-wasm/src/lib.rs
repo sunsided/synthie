@@ -277,8 +277,8 @@ impl Synth {
     ///
     /// # Errors
     ///
-    /// Fails for an out-of-range frame, or when 4096 events are already
-    /// pending.
+    /// Fails for an unknown drum name, an out-of-range frame, or when 4096
+    /// events are already pending.
     pub fn drum(&mut self, hit: Drum, at: Option<f64>) -> Result<(), JsError> {
         let hit = match hit {
             Drum::Kick => DrumHit::Kick,
@@ -290,7 +290,7 @@ impl Synth {
             Drum::TomMid => DrumHit::TomMid,
             Drum::TomHigh => DrumHit::TomHigh,
             Drum::Clap => DrumHit::Clap,
-            Drum::__Invalid => return Ok(()),
+            Drum::__Invalid => return Err(JsError::new("unknown drum hit")),
         };
         self.schedule(AudioEvent::Drum(hit), at)
     }
@@ -1405,14 +1405,6 @@ mod tests {
             writeln!(ts, "  {section}: {{").unwrap();
             for &param in params {
                 write_param_field(&mut ts, param);
-            }
-            if *section == "arp" {
-                ts.push_str("    /** Held notes (runtime state, MIDI numbers); only the first `count` are used. */\n");
-                ts.push_str("    notes: [number, number, number, number];\n");
-                ts.push_str(
-                    "    /** Number of held notes in `notes`, 0 to 4 (runtime state). */\n",
-                );
-                ts.push_str("    count: number;\n");
             }
             ts.push_str("  };\n");
         }

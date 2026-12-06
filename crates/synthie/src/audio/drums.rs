@@ -5,6 +5,7 @@
 //! melodic voice slots. Every voice is synthesized from oscillators and noise;
 //! there are no samples.
 
+use crate::audio::osc::Lfsr;
 use crate::params::DrumHit;
 use core::f32::consts::TAU;
 
@@ -171,8 +172,8 @@ struct HatVoice {
     amp_closed: f32,
     /// Open hat envelope amplitude.
     amp_open: f32,
-    /// 32-bit Galois LFSR state used as white-ish noise source.
-    noise_lfsr: u32,
+    /// White-ish noise source.
+    noise: Lfsr,
     /// Precomputed per-sample closed hat decay multiplier.
     closed_coeff: f32,
     /// Precomputed per-sample open hat decay multiplier.
@@ -193,7 +194,7 @@ impl Default for HatVoice {
         Self {
             amp_closed: 0.0,
             amp_open: 0.0,
-            noise_lfsr: 0xACE1_FEED,
+            noise: Lfsr::default(),
             closed_coeff: 1.0,
             open_coeff: 1.0,
             hpf_closed_prev_in: 0.0,
@@ -229,20 +230,6 @@ impl HatVoice {
         self.open_coeff = crate::math::expf(-1.0 / (HAT_OPEN_DECAY_SECONDS * sample_rate));
     }
 
-    /// Advance the LFSR one step and map the value to the -1.0..1.0 range.
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "noise only needs ~24 bits of the 32-bit LFSR value"
-    )]
-    fn tick_lfsr(&mut self) -> f32 {
-        let bit = self.noise_lfsr & 1;
-        self.noise_lfsr >>= 1;
-        if bit != 0 {
-            self.noise_lfsr ^= 0xB4BC_D35C;
-        }
-        self.noise_lfsr.cast_signed() as f32 / 2_147_483_648.0
-    }
-
     /// Render one hi-hat sample by combining closed/open paths.
     fn process(&mut self) -> f32 {
         let active_closed = self.amp_closed > HAT_CLOSED_AMP_CUTOFF;
@@ -263,7 +250,7 @@ impl HatVoice {
             self.amp_open = 0.0;
         }
 
-        let noise = self.tick_lfsr();
+        let noise = self.noise.next_f32();
 
         let filtered_closed =
             HAT_CLOSED_HPF_ALPHA * (self.hpf_closed_prev_out + noise - self.hpf_closed_prev_in);
@@ -290,25 +277,6 @@ fn hpf_alpha(hz: f32, sample_rate: f32) -> f32 {
     let rc = 1.0 / (TAU * hz);
     let dt = 1.0 / sample_rate;
     rc / (rc + dt)
-}
-
-/// 32-bit Galois LFSR mapped to -1.0..1.0, the noise source of every voice.
-struct Lfsr(u32);
-
-impl Lfsr {
-    /// Advance one step and map the state to -1.0..1.0.
-    #[expect(
-        clippy::cast_precision_loss,
-        reason = "noise only needs ~24 bits of the 32-bit LFSR value"
-    )]
-    fn next(&mut self) -> f32 {
-        let bit = self.0 & 1;
-        self.0 >>= 1;
-        if bit != 0 {
-            self.0 ^= 0xB4BC_D35C;
-        }
-        self.0.cast_signed() as f32 / 2_147_483_648.0
-    }
 }
 
 /// One-pole high-pass filter.
@@ -376,7 +344,7 @@ impl Default for SnareVoice {
             pitch_coeff: 1.0,
             body_coeff: 1.0,
             noise_coeff: 1.0,
-            noise: Lfsr(0x5EED_0001),
+            noise: Lfsr::new(0x5EED_0001),
             hpf: OnePoleHpf::default(),
         }
     }
@@ -423,7 +391,7 @@ impl SnareVoice {
             self.phase -= self.phase.floor();
         }
         let body = crate::math::sinf(TAU * self.phase) * self.body_amp;
-        let rattle = self.hpf.process(self.noise.next()) * self.noise_amp;
+        let rattle = self.hpf.process(self.noise.next_f32()) * self.noise_amp;
 
         self.body_amp *= self.body_coeff;
         self.noise_amp *= self.noise_coeff;
@@ -465,7 +433,7 @@ impl Default for CrashVoice {
         Self {
             amp: 0.0,
             amp_coeff: 1.0,
-            noise: Lfsr(0xC0FF_EE11),
+            noise: Lfsr::new(0xC0FF_EE11),
             clock_acc: 0.0,
             held: 0.0,
             shimmer_phase: 0.0,
@@ -510,7 +478,7 @@ impl CrashVoice {
         self.clock_acc += clock / sample_rate;
         while self.clock_acc >= 1.0 {
             self.clock_acc -= 1.0;
-            self.held = self.noise.next();
+            self.held = self.noise.next_f32();
         }
 
         let out = self.hpf.process(self.held) * self.amp;
@@ -635,7 +603,7 @@ impl Default for ClapVoice {
             amp: 0.0,
             burst_coeff: 1.0,
             tail_coeff: 1.0,
-            noise: Lfsr(0xC1A9_0042),
+            noise: Lfsr::new(0xC1A9_0042),
             svf_g: 0.0,
             svf_k: 1.0 / CLAP_BPF_Q,
             svf_ic1: 0.0,
@@ -694,7 +662,7 @@ impl ClapVoice {
             self.tail_coeff
         };
 
-        let x = self.noise.next();
+        let x = self.noise.next_f32();
         let (g, k) = (self.svf_g, self.svf_k);
         let a1 = 1.0 / (1.0 + g * (g + k));
         let v1 = a1 * (self.svf_ic1 + g * (x - self.svf_ic2));

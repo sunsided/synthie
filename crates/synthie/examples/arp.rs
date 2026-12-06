@@ -98,7 +98,6 @@ fn main() -> Result<()> {
             rate: ARP_RATE,
             gate: ARP_GATE,
             mode: section.mode,
-            ..ArpParams::default()
         };
         event_tx.send(AudioEvent::LoadPatchChannel(CH_ARP, Box::new(params)))?;
 

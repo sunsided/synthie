@@ -111,10 +111,6 @@ pub struct ArpParams {
     pub gate: f32,
     /// Playback mode.
     pub mode: ArpMode,
-    /// Fixed-size note list. Only entries `0..count` are active.
-    pub notes: [MidiNote; 4],
-    /// Number of active entries in `notes`, `0..=4`.
-    pub count: u8,
 }
 
 #[cfg(feature = "arp")]
@@ -125,8 +121,6 @@ impl Default for ArpParams {
             rate: 10.0,
             gate: 0.8,
             mode: ArpMode::Up,
-            notes: [MidiNote::MIDDLE_C; 4],
-            count: 0,
         }
     }
 }
@@ -726,13 +720,6 @@ impl SynthParams {
             };
             param.set(self, value);
         }
-        #[cfg(feature = "arp")]
-        {
-            self.arp.count = self.arp.count.min(4);
-            for note in &mut self.arp.notes {
-                *note = MidiNote::new_clamped(note.0);
-            }
-        }
     }
 }
 
@@ -931,6 +918,18 @@ mod tests {
         assert!((params.pitch_env.depth).abs() < f32::EPSILON);
     }
 
+    /// Patches saved before the held notes moved out of `ArpParams` carry
+    /// `arp.notes` and `arp.count`; they still load.
+    #[cfg(all(feature = "arp", feature = "serde"))]
+    #[test]
+    fn json_with_the_old_arp_note_fields_still_loads() {
+        let mut json = serde_json::to_value(SynthParams::default()).unwrap();
+        json["arp"]["notes"] = serde_json::json!([60, 64, 67, 60]);
+        json["arp"]["count"] = serde_json::json!(3);
+        let params: SynthParams = serde_json::from_value(json).unwrap();
+        assert_eq!(params, SynthParams::default());
+    }
+
     #[cfg(feature = "arp")]
     #[test]
     fn synth_params_arp_defaults_when_missing_from_json() {
@@ -946,7 +945,6 @@ mod tests {
             serde_json::from_str(json).expect("old JSON must deserialise without arp key");
         assert!(!params.arp.enabled);
         assert!((params.arp.rate - 10.0).abs() < f32::EPSILON);
-        assert_eq!(params.arp.count, 0);
     }
 }
 
