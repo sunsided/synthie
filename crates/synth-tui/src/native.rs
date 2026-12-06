@@ -30,6 +30,11 @@ use crate::app::{
 /// delays (500–660 ms), so holding a key keeps one note going.
 const RELEASE_FALLBACK: Duration = Duration::from_millis(700);
 
+/// Semitones the pitch bend wheel bends at full throw, the General MIDI
+/// default.
+#[cfg(feature = "midi")]
+const BEND_RANGE: f32 = 2.0;
+
 /// Launch the terminal synthesiser application.
 ///
 /// Sets up the panic hook, audio engine, terminal, and event loop, then
@@ -67,8 +72,24 @@ pub fn run_tui() -> Result<()> {
     state.load_user_presets(crate::preset_store::load());
     let mut scope = ScopeBuf::new(scope_rx, SCOPE_CAPACITY);
 
+    #[cfg(feature = "midi")]
+    let (_midi_inputs, midi_rx) = {
+        let (inputs, rx) = crate::midi::connect();
+        if !inputs.port_names.is_empty() {
+            state.status_msg = format!("MIDI: {}", inputs.port_names.join(", "));
+        }
+        (inputs, rx)
+    };
+
     let fallback = (!keyboard_enhance).then(ReleaseFallback::default);
-    let result = run_loop(&mut terminal, &mut state, &mut scope, fallback);
+    let result = run_loop(
+        &mut terminal,
+        &mut state,
+        &mut scope,
+        fallback,
+        #[cfg(feature = "midi")]
+        &midi_rx,
+    );
 
     if keyboard_enhance {
         let _ = execute!(terminal.backend_mut(), PopKeyboardEnhancementFlags);
@@ -91,10 +112,30 @@ fn run_loop(
     state: &mut AppState,
     scope: &mut ScopeBuf<ScopeBatch>,
     mut fallback: Option<ReleaseFallback>,
+    #[cfg(feature = "midi")] midi_rx: &crossbeam_channel::Receiver<crate::midi::MidiEvent>,
 ) -> Result<()> {
     let tick = Duration::from_millis(16); // ~60 fps
 
     loop {
+        #[cfg(feature = "midi")]
+        for event in midi_rx.try_iter() {
+            match event {
+                crate::midi::MidiEvent::On(note) => state.note_on(note),
+                crate::midi::MidiEvent::Off(note) => state.note_release(note),
+                crate::midi::MidiEvent::Drum(hit) => state.drum(hit),
+                crate::midi::MidiEvent::Sustain(down) => state.set_sustain(down),
+                crate::midi::MidiEvent::Knob(knob, value) => {
+                    state.turn_knob(usize::from(knob), f32::from(value) / 127.0);
+                }
+                crate::midi::MidiEvent::ModWheel(value) => {
+                    state.mod_wheel(f32::from(value) / 127.0);
+                }
+                crate::midi::MidiEvent::Bend(value) => {
+                    state.pitch_bend(f32::from(value) / 8192.0 * BEND_RANGE);
+                }
+            }
+        }
+
         // Drain new waveform samples from the audio thread.
         scope.update();
         let chart_data = scope.as_chart_data();

@@ -401,6 +401,13 @@ impl<const N: usize> SynthProcessor<N> {
                         channel.params.arp.enabled = *enabled;
                     }
                 }
+                AudioEvent::PitchBend(ch, semitones) => {
+                    if let Some(channel) = self.channels.get_mut(ch.as_usize()) {
+                        for voice in &mut channel.voices {
+                            voice.set_pitch_bend(*semitones);
+                        }
+                    }
+                }
             }
         }
     }

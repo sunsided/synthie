@@ -150,6 +150,19 @@ The keyboard is split into two chromatic octave rows. The lower row plays octave
 
 > **Terminal compatibility:** Note-off (key release) events require keyboard enhancement support (e.g. kitty protocol or WezTerm). In terminals that do not report key release, a note will sustain until another key is pressed.
 
+#### MIDI Keyboard
+
+The terminal build plays from MIDI controllers (feature `midi`, on by default). Every MIDI input port found at startup is connected, and the connected ports are listed in the status bar. Build without it via `cargo build -p synth-tui --no-default-features`.
+
+- **Keys** on any channel but 10 play the current patch; velocity is ignored. Notes off the piano strip shift the keyboard octave so the strip shows them.
+- **Sustain pedal** (CC 64) holds released notes until it comes up.
+- **Pitch bend** bends every note by up to 2 semitones; the **mod wheel** (CC 1) sets LFO 1's depth. On the MPK mini Play the joystick sends both.
+- **Drum pads** on channel 10 play the drum kit by position: from note 36 up, kick, snare, closed hat, open hat, crash, low, mid and high tom, then clap, wrapping around. The MPK mini's pad bank A (36–43) holds the whole kit but the clap.
+- **Knobs 1–4** (CC 70–73, MPK mini bank A) set the focused parameter and the ones below it, across their whole range. Once turned, each knob's number marks its row.
+- **Knobs 5–8** (CC 74–77, MPK mini bank B) pick the preset, the OSC waveform, the filter cutoff and the volume.
+
+The MPK mini Play's sound selector, volume knob and joystick button only drive its built-in sounds and send no MIDI. Its arpeggiator sends plain notes, so it plays the synth too.
+
 #### Navigation
 
 | Key | Action |

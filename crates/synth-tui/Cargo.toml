@@ -12,6 +12,11 @@ publish           = false
 name = "synth-tui"
 path = "src/main.rs"
 
+[features]
+default = ["midi"]
+# Play from MIDI keyboards (terminal build only; ALSA / CoreMIDI / WinMM).
+midi = ["dep:midir"]
+
 [dependencies]
 anyhow            = { workspace = true }
 cpal              = { workspace = true }
@@ -24,6 +29,7 @@ synthie-ui        = { path = "../synthie-ui", default-features = false }
 # Terminal build.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 crossterm  = { workspace = true }
+midir      = { version = "0.11", optional = true }
 ratatui    = { workspace = true, features = ["crossterm"] }
 synthie-ui = { path = "../synthie-ui", features = ["crossterm"] }
 

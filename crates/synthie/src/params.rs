@@ -984,6 +984,10 @@ pub enum AudioEvent {
     /// Enable or disable the arpeggiator on the given channel at runtime.
     #[cfg(feature = "arp")]
     ArpEnabled(ChannelNo, bool),
+    /// Bend every note of the given channel, sounding and future, by this
+    /// many semitones (`0.0` is no bend), as a pitch-bend wheel does.
+    /// Clamped to ±24; a non-finite value is ignored.
+    PitchBend(ChannelNo, f32),
 }
 
 #[cfg(test)]

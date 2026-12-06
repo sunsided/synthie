@@ -8,6 +8,8 @@
 //! buffer come from `synthie-ui`.
 
 mod app;
+#[cfg(all(feature = "midi", not(target_arch = "wasm32")))]
+mod midi;
 #[cfg(not(target_arch = "wasm32"))]
 mod native;
 mod preset_store;
