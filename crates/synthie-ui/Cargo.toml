@@ -1,6 +1,6 @@
 [package]
 name              = "synthie-ui"
-version.workspace = true
+version           = "0.10.1"
 edition.workspace = true
 authors.workspace = true
 description       = "Shared neon/retro look and widgets for the synthie terminal front-ends"

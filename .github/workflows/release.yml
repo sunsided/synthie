@@ -1,13 +1,14 @@
 name: Release
 
-# Push a semver tag (v1.2.3, or v1.2.3-rc.1 for a prerelease) to create a GitHub release with
-# generated notes and the npm package attached, and to publish @sunsided/synthie to GitHub
-# Packages and npmjs.com. The tag must match the workspace version in Cargo.toml.
+# Publishes @sunsided/synthie to GitHub Packages and npmjs.com when release-plz pushes a
+# synthie-wasm-vX.Y.Z tag (synthie-wasm-vX.Y.Z-rc.1 for a prerelease); release-plz also
+# creates the GitHub Release. The tag must match synthie-wasm's version in Cargo.toml.
+# npm trusted publishing is bound to this file name: do not rename it.
 on:
   push:
     tags:
-      - 'v[0-9]+.[0-9]+.[0-9]+'
-      - 'v[0-9]+.[0-9]+.[0-9]+-*'
+      - 'synthie-wasm-v[0-9]+.[0-9]+.[0-9]+'
+      - 'synthie-wasm-v[0-9]+.[0-9]+.[0-9]+-*'
 
 permissions: {}
 
@@ -64,7 +65,7 @@ jobs:
         env:
           TAG: ${{ github.ref_name }}
         run: |
-          version="v$(node -p 'require("./target/npm/package.json").version')"
+          version="synthie-wasm-v$(node -p 'require("./target/npm/package.json").version')"
           if [[ "$TAG" != "$version" ]]; then
             echo "::error::Tag $TAG does not match package version $version (Cargo.toml)"
             exit 1
@@ -83,36 +84,9 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  release:
-    name: Create GitHub release
-    needs: build
-    runs-on: ubuntu-latest
-    # The only job with write access to the repository; it runs no project code.
-    permissions:
-      contents: write
-    steps:
-      - name: Download package
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: npm-package
-
-      - name: Create release
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          TAG: ${{ github.ref_name }}
-        run: |
-          mv package.tgz "sunsided-synthie-${TAG#v}.tgz"
-          # Titled with the bare version, like the releases before this workflow.
-          flags=(--verify-tag --generate-notes --title "${TAG#v}")
-          # A suffix like -rc.1 marks a prerelease.
-          if [[ "$TAG" == *-* ]]; then flags+=(--prerelease); fi
-          gh release create "$TAG" "${flags[@]}" "sunsided-synthie-${TAG#v}.tgz"
-
   publish:
     name: Publish to GitHub Packages
-    # After the GitHub release, so a failed release doesn't leave a published package behind.
-    needs: [build, release]
+    needs: build
     runs-on: ubuntu-latest
     # Publishes the tarball built above; runs no project code (lifecycle scripts are skipped).
     permissions:
@@ -138,20 +112,19 @@ jobs:
           TAG: ${{ github.ref_name }}
         run: | # zizmor: ignore[use-trusted-publishing]
           # Re-runs: a version can only be published once.
-          version="${TAG#v}"
+          version="${TAG#synthie-wasm-v}"
           if npm view "@sunsided/synthie@${version}" version >/dev/null 2>&1; then
             echo "::notice::@sunsided/synthie@${version} is already published"
             exit 0
           fi
           flags=(--ignore-scripts)
           # Prereleases don't become `latest`.
-          if [[ "$TAG" == *-* ]]; then flags+=(--tag next); fi
+          if [[ "$version" == *-* ]]; then flags+=(--tag next); fi
           npm publish package.tgz "${flags[@]}"
 
   publish-npm:
     name: Publish to npmjs.com
-    # After the GitHub release, so a failed release doesn't leave a published package behind.
-    needs: [build, release]
+    needs: build
     runs-on: ubuntu-latest
     # Trusted publishing: npm exchanges the workflow's OIDC token, no secret needed. Configure it
     # on npmjs.com under the package's settings (repository sunsided/synthie, workflow
@@ -182,7 +155,7 @@ jobs:
             exit 1
           fi
           # Re-runs: a version can only be published once.
-          version="${TAG#v}"
+          version="${TAG#synthie-wasm-v}"
           if npm view "@sunsided/synthie@${version}" version >/dev/null 2>&1; then
             echo "::notice::@sunsided/synthie@${version} is already on npmjs.com"
             exit 0
@@ -191,5 +164,5 @@ jobs:
           # Verbose logs show the OIDC token exchange (not the token), which is otherwise silent.
           flags=(--ignore-scripts --access public --loglevel verbose)
           # Prereleases don't become `latest`.
-          if [[ "$TAG" == *-* ]]; then flags+=(--tag next); fi
+          if [[ "$version" == *-* ]]; then flags+=(--tag next); fi
           npm publish package.tgz "${flags[@]}"
