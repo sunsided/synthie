@@ -212,30 +212,9 @@ The browser builds are always release builds: debug-built DSP is too slow for re
 
 `crates/synthie-wasm` wraps the engine for JavaScript; see its [package README](https://github.com/sunsided/synthie/blob/main/crates/synthie-wasm/npm/README.md) for usage. `task build:npm` (needs [wasm-pack](https://rustwasm.github.io/wasm-pack/)) builds it into `target/npm`, with one build for browsers and one for Node.js behind conditional exports. Pushing a version tag (`v1.2.3`, or `v1.2.3-rc.1` for a prerelease) runs the `Release` workflow: CI, a GitHub release with the package attached, and publishing to npmjs.com (trusted publishing) and GitHub Packages. The tag must match the workspace version in `Cargo.toml`.
 
-### Pre-commit hooks
+### Checks and git hooks
 
-This repository uses [`prek`](https://github.com/j178/prek) (a Rust-native pre-commit manager) to enforce hygiene checks before each commit.
-
-**One-time setup:**
-
-```sh
-cargo install prek
-prek install
-```
-
-| Hook | Command | Trigger |
-|---|---|---|
-| `fmt-check` | `cargo fmt --all -- --check` | Any `.rs` change |
-| `clippy` | `cargo clippy --all-targets -- -D warnings` | Any `.rs` or `Cargo.toml` change |
-| `fuzz-build` | `task fuzz:build` | Any `.rs`, `Cargo.toml`, or `Cargo.lock` change |
-
-The `fuzz-build` hook requires `cargo-fuzz` and the nightly toolchain (see [Fuzzing](#fuzzing) below).
-
-Run all hooks manually without committing:
-
-```sh
-prek run --all-files
-```
+`task ci` runs everything CI runs; `task lint`, `task test` and `task doc` are the everyday subsets. The git hooks in `prek.toml` call the same tasks: install them once with `prek install` ([prek](https://github.com/j178/prek)). See [CONTRIBUTING.md](https://github.com/sunsided/synthie/blob/main/CONTRIBUTING.md) for the tools, the code style, branches and commit messages.
 
 ### Benchmarks
 
