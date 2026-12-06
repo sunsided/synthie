@@ -551,6 +551,9 @@ impl AppState {
     /// The presets worth saving: added or edited ones. Unchanged built-ins
     /// stay out of the file, so a later release's improved built-ins are not
     /// shadowed by stale copies.
+    ///
+    /// Exact equality, not the name, decides: a built-in edited and saved
+    /// under its own name is the player's override and must be kept.
     fn user_patches(&self) -> Vec<Patch> {
         let builtins = sid::default_patches();
         self.patches
