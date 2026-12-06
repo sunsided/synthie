@@ -1,1 +1,4 @@
 fuzz/corpus/** linguist-generated=true -text
+# Compared byte for byte against generated output by a test: keep LF on
+# Windows checkouts too.
+crates/synthie-wasm/npm/types.d.ts text eol=lf
