@@ -399,9 +399,20 @@ impl<const N: usize> SynthProcessor<N> {
 
     /// Load a sanitized copy of `patch` into channel `ch`; unknown channels
     /// are ignored. Channel 0's patch also reconfigures the shared reverb.
+    ///
+    /// The arpeggiator's held notes are playing state, not sound: they stay,
+    /// so editing the patch while a chord is held keeps the arp running.
     fn load_patch(&mut self, ch: ChannelNo, patch: &SynthParams) {
         if let Some(channel) = self.channels.get_mut(ch.as_usize()) {
-            channel.params = sanitized(patch);
+            let params = sanitized(patch);
+            #[cfg(feature = "arp")]
+            let params = {
+                let mut params = params;
+                params.arp.notes = channel.params.arp.notes;
+                params.arp.count = channel.params.arp.count;
+                params
+            };
+            channel.params = params;
         }
         if ch == ChannelNo::DEFAULT {
             self.apply_reverb_params();
@@ -1170,6 +1181,28 @@ mod tests {
         let mut proc = make();
         let mut buf = vec![0.0_f32; 3];
         proc.process_block(&[], &mut buf, 2);
+    }
+
+    #[cfg(feature = "arp")]
+    #[test]
+    fn loading_a_patch_keeps_the_held_arp_notes() {
+        let mut proc = make();
+        let mut patch = SynthParams::default();
+        patch.arp.enabled = true;
+        let mut buf = vec![0.0_f32; 256];
+        proc.process_block(
+            &[
+                AudioEvent::LoadPatch(Box::new(patch.clone())),
+                AudioEvent::NoteOn(MidiNote::MIDDLE_C),
+            ],
+            &mut buf,
+            1,
+        );
+        // A knob turn resends the patch, whose own note list is empty.
+        proc.process_block(&[AudioEvent::LoadPatch(Box::new(patch))], &mut buf, 1);
+        let arp = &proc.params(ChannelNo::DEFAULT).expect("channel 0").arp;
+        assert_eq!(arp.count, 1);
+        assert_eq!(arp.notes[0], MidiNote::MIDDLE_C);
     }
 
     #[cfg(feature = "arp")]
