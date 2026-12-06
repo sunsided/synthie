@@ -107,14 +107,17 @@ fn run_loop(
     state: &mut AppState,
     scope: &mut ScopeBuf<ScopeBatch>,
     mut fallback: Option<ReleaseFallback>,
-    #[cfg(feature = "midi")] midi_rx: &crossbeam_channel::Receiver<crate::midi::MidiEvent>,
+    #[cfg(feature = "midi")] midi_rx: &crossbeam_channel::Receiver<(
+        Instant,
+        crate::midi::MidiEvent,
+    )>,
 ) -> Result<()> {
     let tick = Duration::from_millis(16); // ~60 fps
 
     loop {
         #[cfg(feature = "midi")]
-        for event in midi_rx.try_iter() {
-            event.apply(state);
+        for (at, event) in midi_rx.try_iter() {
+            state.at(at, |state| event.apply(state));
         }
 
         // Drain new waveform samples from the audio thread.

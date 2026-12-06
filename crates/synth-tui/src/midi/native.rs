@@ -1,5 +1,7 @@
 //! Terminal MIDI input through `midir`: every input port found at startup.
 
+use std::time::Instant;
+
 use crossbeam_channel::{Receiver, Sender};
 use midir::{Ignore, MidiInput, MidiInputConnection};
 
@@ -13,11 +15,11 @@ pub struct MidiInputs {
     pub port_names: Vec<String>,
 }
 
-/// Connect to every MIDI input port and forward its events to the returned
-/// receiver.
+/// Connect to every MIDI input port and forward its events, with the moment
+/// each arrived, to the returned receiver.
 ///
 /// Ports that fail to open are skipped; no ports gives an empty set.
-pub fn connect() -> (MidiInputs, Receiver<MidiEvent>) {
+pub fn connect() -> (MidiInputs, Receiver<(Instant, MidiEvent)>) {
     let (tx, rx) = crossbeam_channel::unbounded();
     let mut inputs = MidiInputs {
         connections: Vec::new(),
@@ -48,11 +50,12 @@ pub fn connect() -> (MidiInputs, Receiver<MidiEvent>) {
     (inputs, rx)
 }
 
-/// Callback for one port: parses each message and sends its event.
-fn forward(tx: Sender<MidiEvent>) -> impl FnMut(u64, &[u8], &mut ()) + Send + 'static {
+/// Callback for one port: parses each message and sends its event, stamped
+/// on arrival so the UI loop's polling does not blur its timing.
+fn forward(tx: Sender<(Instant, MidiEvent)>) -> impl FnMut(u64, &[u8], &mut ()) + Send + 'static {
     move |_, message, ()| {
         if let Some(event) = MidiEvent::parse(message) {
-            let _ = tx.send(event);
+            let _ = tx.send((Instant::now(), event));
         }
     }
 }

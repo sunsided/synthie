@@ -8,8 +8,8 @@ use std::cell::Cell;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use crossbeam_channel::Sender;
 use ratatui::layout::Rect;
+use synthie::audio::engine::EventSender;
 use synthie::params::{AudioEvent, ChannelNo, DrumHit, MidiNote, Patch};
 use synthie::presets::sid::default_patches;
 use synthie_ui::Modal;
@@ -61,12 +61,12 @@ pub struct TrackerState {
     /// Background playback thread.
     player: Player,
     /// Channel for direct audio events (patch loads, panics).
-    event_tx: Sender<AudioEvent>,
+    event_tx: EventSender,
 }
 
 impl TrackerState {
     /// Construct initial state and pre-load presets onto the audio engine.
-    pub fn new(event_tx: Sender<AudioEvent>, player: Player, audio_ok: Arc<AtomicBool>) -> Self {
+    pub fn new(event_tx: EventSender, player: Player, audio_ok: Arc<AtomicBool>) -> Self {
         let presets = default_patches();
 
         // Pre-load default presets onto each channel.

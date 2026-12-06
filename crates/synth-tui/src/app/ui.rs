@@ -550,7 +550,7 @@ mod tests {
 
     #[test]
     fn draws_at_common_and_tiny_sizes() {
-        let (tx, _rx) = crossbeam_channel::unbounded();
+        let (tx, _rx) = synthie::audio::engine::EventSender::bounded(1024);
         let mut state = AppState::new(tx);
         state.note_on(MidiNote(61));
         let data = sine();

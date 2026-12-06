@@ -17,8 +17,11 @@ use crate::audio::processor::SynthProcessor;
 use crate::audio::sequencer::SequencedProcessor;
 use crate::params::AudioEvent;
 
+mod timing;
+
 pub use crate::audio::processor::NUM_CHANNELS;
 pub use crate::audio::sequencer::Sequencer;
+pub use timing::{EventSender, TimedEvent};
 
 /// Capacity of the scope channel (batches that can be queued before the
 /// audio thread starts dropping them).
@@ -98,7 +101,7 @@ impl ScopeTap {
 ///
 /// Returns:
 /// * `cpal::Stream` – keep alive for the duration of the program.
-/// * `Sender<AudioEvent>` – send note on/off and param changes from the UI thread.
+/// * [`EventSender`] – send note on/off and param changes from the UI thread.
 /// * `Receiver<ScopeBatch>` – decimated waveform batches for scope display.
 ///
 /// [`ChannelNo`]: crate::params::ChannelNo
@@ -110,7 +113,7 @@ impl ScopeTap {
 pub fn setup_audio_n_with_error_handler<const N: usize, F>(
     buffer_size: cpal::BufferSize,
     on_error: F,
-) -> Result<(cpal::Stream, Sender<AudioEvent>, Receiver<ScopeBatch>)>
+) -> Result<(cpal::Stream, EventSender, Receiver<ScopeBatch>)>
 where
     F: Fn(cpal::Error) + Send + 'static,
 {
@@ -120,10 +123,11 @@ where
 /// Like [`setup_audio_n_with_error_handler`], plus a [`Sequencer`] that runs
 /// inside the audio callback for sample-accurate event timing.
 ///
-/// Events sent through the returned `Sender<AudioEvent>` are only picked up
-/// at the start of each callback, so their timing is quantised to the
-/// hardware buffer (~93 ms for `Fixed(4096)`). The sequencer's events land
-/// on the exact frame it asks for, regardless of buffer size.
+/// Events sent through the returned [`EventSender`] without a time are
+/// picked up at the start of each callback, so their timing is quantised to
+/// the hardware buffer (~93 ms for `Fixed(4096)`); events sent with
+/// [`EventSender::try_send_at`] keep their spacing instead. The sequencer's
+/// events land on the exact frame it asks for, regardless of buffer size.
 ///
 /// # Errors
 ///
@@ -133,12 +137,12 @@ pub fn setup_audio_n_with_sequencer<const N: usize, S, F>(
     buffer_size: cpal::BufferSize,
     sequencer: S,
     on_error: F,
-) -> Result<(cpal::Stream, Sender<AudioEvent>, Receiver<ScopeBatch>)>
+) -> Result<(cpal::Stream, EventSender, Receiver<ScopeBatch>)>
 where
     S: Sequencer + Send + 'static,
     F: Fn(cpal::Error) + Send + 'static,
 {
-    let (event_tx, event_rx) = bounded::<AudioEvent>(EVENT_CHANNEL_CAPACITY);
+    let (event_tx, event_rx) = EventSender::bounded(EVENT_CHANNEL_CAPACITY);
     let (scope_tx, scope_rx) = bounded::<ScopeBatch>(SCOPE_CHANNEL_CAPACITY);
 
     let host = cpal::default_host();
@@ -165,20 +169,26 @@ where
 
     let mut processor = SequencedProcessor::new(SynthProcessor::<N>::new(sample_rate), sequencer);
     let mut events_buf: Vec<AudioEvent> = Vec::with_capacity(EVENT_CHANNEL_CAPACITY);
+    let mut frames_buf: Vec<usize> = Vec::with_capacity(EVENT_CHANNEL_CAPACITY);
+    let mut timer = timing::BlockTimer::new(sample_rate);
     let mut scope = ScopeTap::new();
 
     let stream = device
         .build_output_stream(
             stream_config,
             move |data: &mut [f32], _: &cpal::OutputCallbackInfo| {
+                let frames = data.len() / hw_channels;
+                timer.begin(timing::now());
                 events_buf.clear();
-                while let Ok(event) = event_rx.try_recv() {
-                    events_buf.push(event);
+                frames_buf.clear();
+                while let Ok(timed) = event_rx.try_recv() {
+                    frames_buf.push(timer.frame(timed.at, frames));
+                    events_buf.push(timed.event);
                 }
 
-                // Queued events apply at the first frame; the sequencer's
+                // Queued events apply at their frames; the sequencer's
                 // events land on the exact frames it asks for.
-                processor.process_block(&events_buf, data, hw_channels);
+                timing::render_timed(&mut processor, &events_buf, &frames_buf, data, hw_channels);
 
                 // Forward decimated samples to the scope display.
                 scope.push(data, hw_channels, &scope_tx);
@@ -203,8 +213,8 @@ where
 ///
 /// Returns an error if no default audio output device is available or if the
 /// stream configuration cannot be determined or opened.
-pub fn setup_audio_n<const N: usize>()
--> Result<(cpal::Stream, Sender<AudioEvent>, Receiver<ScopeBatch>)> {
+pub fn setup_audio_n<const N: usize>() -> Result<(cpal::Stream, EventSender, Receiver<ScopeBatch>)>
+{
     setup_audio_n_with_error_handler::<N, _>(cpal::BufferSize::Default, |err| {
         eprintln!("audio stream error: {err}");
     })
@@ -219,7 +229,7 @@ pub fn setup_audio_n<const N: usize>()
 ///
 /// Returns an error if no default audio output device is available or if the
 /// stream configuration cannot be determined or opened.
-pub fn setup_audio() -> Result<(cpal::Stream, Sender<AudioEvent>, Receiver<ScopeBatch>)> {
+pub fn setup_audio() -> Result<(cpal::Stream, EventSender, Receiver<ScopeBatch>)> {
     setup_audio_n::<NUM_CHANNELS>()
 }
 
@@ -237,7 +247,7 @@ pub fn setup_audio() -> Result<(cpal::Stream, Sender<AudioEvent>, Receiver<Scope
 ///
 /// Returns an error if no default audio output device is available or if the
 /// stream configuration cannot be determined or opened.
-pub fn setup_audio_silenced() -> Result<(cpal::Stream, Sender<AudioEvent>, Receiver<ScopeBatch>)> {
+pub fn setup_audio_silenced() -> Result<(cpal::Stream, EventSender, Receiver<ScopeBatch>)> {
     setup_audio_silenced_with_error_handler(|_| {})
 }
 
@@ -254,7 +264,7 @@ pub fn setup_audio_silenced() -> Result<(cpal::Stream, Sender<AudioEvent>, Recei
 /// stream configuration cannot be determined or opened.
 pub fn setup_audio_silenced_with_error_handler<F>(
     on_error: F,
-) -> Result<(cpal::Stream, Sender<AudioEvent>, Receiver<ScopeBatch>)>
+) -> Result<(cpal::Stream, EventSender, Receiver<ScopeBatch>)>
 where
     F: Fn(cpal::Error) + Send + 'static,
 {
@@ -271,7 +281,7 @@ where
 pub fn setup_audio_silenced_with_sequencer<S, F>(
     sequencer: S,
     on_error: F,
-) -> Result<(cpal::Stream, Sender<AudioEvent>, Receiver<ScopeBatch>)>
+) -> Result<(cpal::Stream, EventSender, Receiver<ScopeBatch>)>
 where
     S: Sequencer + Send + 'static,
     F: Fn(cpal::Error) + Send + 'static,
