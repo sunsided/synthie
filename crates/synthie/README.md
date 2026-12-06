@@ -21,7 +21,9 @@ A Rust synthesizer engine library with polyphonic voices, ADSR envelopes, state-
 - **Sound-effect generators** by category, plus randomize and mutate (`sfx` module)
 - **Offline rendering** of a note to samples, and 16-bit WAV export (`render` module)
 - **Multi-timbral channels** via `ChannelNo` newtypes
-- **Drum machine** beside the voice pools: kick, snare, hi-hats, crash, toms and clap
+- **Drum machine** beside the voice pools: kick, snare, hi-hats, crash, toms and clap, with hit velocity
+- **Live performance controls:** pitch bend and vibrato per channel
+- **MIDI input parsing** (`midi` module): raw messages from `midir`, Web MIDI or any other source read as note, controller and pitch bend messages
 - **Sample-accurate sequencing** on any host via `Sequencer` and `SequencedProcessor`
 - **Serde support** via the `serde` feature (enabled by default)
 
