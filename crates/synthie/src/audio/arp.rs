@@ -117,7 +117,7 @@ impl Arpeggiator {
 
         // Start a new note whenever the arp is not currently sounding one.
         if self.sounding.is_none() {
-            let note = self.notes[usize::from(self.step) % 4];
+            let note = self.notes[usize::from(self.step) % usize::from(count)];
             self.sounding = Some(note);
             result.on = Some(note);
         }
