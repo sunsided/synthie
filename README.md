@@ -263,7 +263,11 @@ Flags after `--` go to libFuzzer.
 
 ## License
 
-Licensed under the [European Union Public Licence v1.2](https://github.com/sunsided/synthie/blob/main/LICENSE-EUPL-1.2) (`EUPL-1.2`).
+Licensed under any of, at your option:
+
+- [European Union Public Licence v1.2](https://github.com/sunsided/synthie/blob/main/LICENSE-EUPL-1.2) (`EUPL-1.2`)
+- [MIT License](https://github.com/sunsided/synthie/blob/main/LICENSE-MIT) (`MIT`)
+- [Apache License, Version 2.0](https://github.com/sunsided/synthie/blob/main/LICENSE-APACHE-2.0) (`Apache-2.0`)
 
 The example programs in `crates/synthie/examples` are public domain ([CC0-1.0](https://github.com/sunsided/synthie/blob/main/LICENSES/CC0-1.0.txt)): copy them into anything, no attribution needed.
 

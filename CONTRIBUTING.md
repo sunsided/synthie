@@ -99,5 +99,6 @@ GitHub Releases. `synthie` is tagged `vX.Y.Z`, the other crates `<crate>-vX.Y.Z`
 
 ## License
 
-By contributing, you agree that your contributions are licensed under EUPL-1.2, the same
-terms as the project. See the License section of the README.
+By contributing, you agree that your contributions are licensed under EUPL-1.2, MIT and
+Apache-2.0, the same terms as the project, without any additional terms or conditions.
+See the License section of the README.

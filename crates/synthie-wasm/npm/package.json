@@ -10,7 +10,7 @@
     "webassembly",
     "audioworklet"
   ],
-  "license": "EUPL-1.2",
+  "license": "(EUPL-1.2 OR MIT OR Apache-2.0)",
   "author": "Markus Mayer",
   "repository": {
     "type": "git",
@@ -21,7 +21,8 @@
   "files": [
     "web/",
     "node/",
-    "README.md"
+    "README.md",
+    "LICENSE-*"
   ],
   "types": "./web/synthie.d.ts",
   "exports": {

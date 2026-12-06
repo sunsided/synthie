@@ -8,7 +8,7 @@ authors    = ["Markus Mayer <widemeadows@gmail.com>"]
 repository = "https://github.com/sunsided/synthie"
 # Lowest toolchain that builds the workspace (core::hint::cold_path). A signal, raisable.
 rust-version = "1.95"
-license    = "EUPL-1.2"
+license    = "EUPL-1.2 OR MIT OR Apache-2.0"
 
 [workspace.dependencies]
 anyhow            = "1"

@@ -5,7 +5,7 @@ version = 1
 path = "**"
 precedence = "aggregate"
 SPDX-FileCopyrightText = "2026 Markus Mayer <widemeadows@gmail.com>"
-SPDX-License-Identifier = "EUPL-1.2"
+SPDX-License-Identifier = "EUPL-1.2 OR MIT OR Apache-2.0"
 
 # Examples are public domain so readers can copy them freely. Remove if not wanted.
 [[annotations]]
