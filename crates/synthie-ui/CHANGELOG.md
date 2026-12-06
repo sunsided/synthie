@@ -11,9 +11,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- Add the workspace lint table, clippy and rustfmt configuration, and MSRV
-- Add license texts and REUSE annotations
+- License texts and REUSE annotations.
 
 ### Changed
 
-- Document and lint-clean the apps, synthie-ui and synthie-wasm
+- The crate now declares a minimum supported Rust version: 1.90.
+- Every public item is documented.

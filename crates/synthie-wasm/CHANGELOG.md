@@ -9,13 +9,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.11.0](https://github.com/sunsided/synthie/compare/synthie-wasm-v0.10.1...synthie-wasm-v0.11.0) - 2026-12-06
 
+### Breaking
+
+- `SynthParams` (TypeScript) no longer has `arp.notes` and `arp.count`; they were playing state, not settings. Patches that still carry them load as before.
+- `drum()` throws for an unknown drum name (e.g. `"kik"`) instead of doing nothing.
+- The crate now declares a minimum supported Rust version: 1.95.
+
 ### Added
 
-- Add the workspace lint table, clippy and rustfmt configuration, and MSRV
-- Add license texts and REUSE annotations
+- License texts and REUSE annotations.
 
-### Changed
+### Fixed
 
-- Move the held arp notes from ArpParams into Arpeggiator
-- Reject unknown drum names in the wasm drum() call
-- Document and lint-clean the apps, synthie-ui and synthie-wasm
+- `loadParams` and `loadPreset` no longer drop the notes the arpeggiator is holding.
+- Switching the arpeggiator off (`setParam("arp.enabled", false)`) releases its sounding note and forgets its held keys.
