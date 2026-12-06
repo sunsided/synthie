@@ -711,12 +711,12 @@ mod tests {
 
     /// Fundamental of `params` playing A4, estimated from upward zero
     /// crossings over one second.
-    #[allow(clippy::cast_precision_loss)]
     fn measured_hz(params: &SynthParams) -> f32 {
         measured_bent_hz(params, 0.0)
     }
 
     /// Like [`measured_hz`], with the voice bent by `semitones`.
+    #[allow(clippy::cast_precision_loss)] // under 50 000 crossings
     fn measured_bent_hz(params: &SynthParams, semitones: f32) -> f32 {
         let mut voice = Voice::new();
         voice.set_pitch_bend(semitones);
