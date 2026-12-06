@@ -281,6 +281,12 @@ impl AppState {
     /// Handle input that happened at `at` with `handle`: the sounds it
     /// triggers keep their timing instead of snapping to the start of the
     /// next audio buffer, so fast MIDI runs keep their rhythm.
+    ///
+    /// Every event `handle` sends gets the stamp, patch edits and sustain
+    /// releases included: all of a controller's input then shares one
+    /// latency and keeps its real spacing. Untimed, a knob turn or pedal-up
+    /// would snap onto the frame of the stamped note before it and take
+    /// effect early, cutting or changing that note's tail.
     #[cfg(all(feature = "midi", not(target_arch = "wasm32")))]
     pub fn at(&mut self, at: Instant, handle: impl FnOnce(&mut Self)) {
         self.input_time = Some(at);
