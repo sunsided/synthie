@@ -25,11 +25,13 @@ pub fn load() -> Result<Vec<Patch>> {
     }
 }
 
+/// Store the presets JSON in the file next to the executable.
 #[cfg(not(target_arch = "wasm32"))]
 fn write(json: &str) -> Result<()> {
     native::write(&native::user_presets_path(), json)
 }
 
+/// The stored presets JSON, or `None` if no presets file exists yet.
 #[cfg(not(target_arch = "wasm32"))]
 fn read() -> Result<Option<String>> {
     native::read(&native::user_presets_path())
@@ -41,6 +43,7 @@ fn location() -> String {
     native::user_presets_path().display().to_string()
 }
 
+/// Store the presets JSON in `localStorage`.
 #[cfg(target_arch = "wasm32")]
 fn write(json: &str) -> Result<()> {
     web::storage()?
@@ -48,6 +51,7 @@ fn write(json: &str) -> Result<()> {
         .map_err(|_| anyhow::anyhow!("localStorage is full or blocked"))
 }
 
+/// The stored presets JSON, or `None` if `localStorage` has none yet.
 #[cfg(target_arch = "wasm32")]
 fn read() -> Result<Option<String>> {
     web::storage()?
@@ -61,6 +65,7 @@ fn location() -> String {
     format!("localStorage[{:?}]", web::STORAGE_KEY)
 }
 
+/// Browser storage backend: `localStorage`.
 #[cfg(target_arch = "wasm32")]
 mod web {
     use anyhow::{Context, Result};
@@ -68,6 +73,8 @@ mod web {
     /// `localStorage` key holding the user presets as JSON.
     pub const STORAGE_KEY: &str = "synthie.user-presets";
 
+    /// The window's `localStorage`; fails when there is no window or the
+    /// browser blocks storage (e.g. disabled cookies, sandboxed iframe).
     pub fn storage() -> Result<web_sys::Storage> {
         web_sys::window()
             .and_then(|w| w.local_storage().ok().flatten())
@@ -75,6 +82,7 @@ mod web {
     }
 }
 
+/// Terminal storage backend: a JSON file next to the executable.
 #[cfg(not(target_arch = "wasm32"))]
 mod native {
     use std::io::Write;

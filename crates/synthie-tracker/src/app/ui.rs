@@ -139,7 +139,11 @@ fn draw_header(frame: &mut Frame, area: Rect, state: &TrackerState) {
     } else if state.is_playing() {
         // Breathe between full and dimmed green while running.
         let glow = theme::pulse(1.0);
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // glow ∈ [0, 1]
+        #[expect(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            reason = "glow ∈ [0, 1]"
+        )]
         let shade = Color::Rgb(0, 170 + (glow * 85.0) as u8, 90 + (glow * 50.0) as u8);
         Span::styled(" ▶ PLAY ", badge_style(shade))
     } else {
@@ -154,7 +158,7 @@ fn draw_header(frame: &mut Frame, area: Rect, state: &TrackerState) {
     let len = state.song.pattern.len;
     let (pos, frac) = if state.is_playing() {
         let step = state.playing_step();
-        #[allow(clippy::cast_precision_loss)] // pattern length ≤ STEPS
+        #[expect(clippy::cast_precision_loss, reason = "pattern length ≤ STEPS")]
         let frac = (step + 1) as f32 / len.max(1) as f32;
         (format!("{step:02}/{len:02}"), frac)
     } else {

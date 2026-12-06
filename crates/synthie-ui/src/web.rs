@@ -32,6 +32,7 @@ const FONTS: [&str; 6] = [
     "Consolas",
     "monospace",
 ];
+/// Font size of the terminal grid glyphs, in pixels.
 const FONT_SIZE: f32 = 15.0;
 
 /// Install the panic hook and create the WebGL2-backed terminal.

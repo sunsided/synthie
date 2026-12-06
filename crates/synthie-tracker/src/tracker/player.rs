@@ -32,7 +32,6 @@ const MAX_TICK_FRAMES: usize = 256;
 ///
 /// Songs travel by value: they are heap-free, so the audio thread never frees
 /// memory when it replaces one.
-#[allow(clippy::large_enum_variant)] // by-value on purpose, see above
 enum PlayerCtrl {
     /// Start playback from the first step with the given song snapshot.
     Play(Song),
@@ -46,6 +45,8 @@ enum PlayerCtrl {
 
 /// UI-side handle to the [`TrackerSequencer`] running on the audio thread.
 pub struct Player {
+    /// Sends play / stop / song updates to the sequencer; bounded, so a
+    /// message is dropped rather than blocking the UI when it is full.
     ctrl_tx: Sender<PlayerCtrl>,
     /// Atomically updated with the index of the step that just fired.
     pub current_step: Arc<AtomicUsize>,
@@ -101,10 +102,15 @@ impl Player {
 
 /// Audio-thread half of the player; see the module docs.
 pub struct TrackerSequencer {
+    /// Control messages from the [`Player`].
     ctrl_rx: Receiver<PlayerCtrl>,
+    /// Shared with [`Player::current_step`]: the step that just fired.
     current_step: Arc<AtomicUsize>,
+    /// Shared with [`Player::is_playing`]: whether playback is running.
     is_playing: Arc<AtomicBool>,
+    /// Song snapshot being played; replaced by play and update messages.
     song: Song,
+    /// Whether steps are firing; the audio-thread copy of `is_playing`.
     playing: bool,
     /// Step that fires next.
     step_idx: usize,
@@ -119,7 +125,7 @@ pub struct TrackerSequencer {
 
 impl Sequencer for TrackerSequencer {
     fn tick(&mut self, sample_rate: f32, out: &mut Vec<AudioEvent>) -> usize {
-        #[allow(clippy::cast_precision_loss)] // ≤ MAX_TICK_FRAMES
+        #[expect(clippy::cast_precision_loss, reason = "≤ MAX_TICK_FRAMES")]
         {
             self.until_step -= self.last_wait as f64;
         }
@@ -163,11 +169,12 @@ impl Sequencer for TrackerSequencer {
             self.until_step += step_frames(self.song.bpm, sample_rate);
         }
 
-        #[allow(
+        #[expect(
             clippy::cast_possible_truncation,
             clippy::cast_sign_loss,
-            clippy::cast_precision_loss
-        )] // clamped to 1..=MAX_TICK_FRAMES
+            clippy::cast_precision_loss,
+            reason = "clamped to 1..=MAX_TICK_FRAMES"
+        )]
         let wait = self.until_step.round().clamp(1.0, MAX_TICK_FRAMES as f64) as usize;
         self.last_wait = wait;
         wait
@@ -181,16 +188,22 @@ fn step_frames(bpm: f32, sample_rate: f32) -> f64 {
     f64::from(sample_rate) * 60.0 / (f64::from(bpm) * 4.0)
 }
 
+/// Release every sounding synth note into `out` and forget it.
 fn note_off_all(out: &mut Vec<AudioEvent>, active_notes: &mut [Option<MidiNote>; SYNTH_TRACKS]) {
     for (ch_idx, note) in active_notes.iter_mut().enumerate() {
         if let Some(n) = note.take() {
-            #[allow(clippy::cast_possible_truncation)] // ch_idx < SYNTH_TRACKS ≤ 255
+            #[expect(
+                clippy::cast_possible_truncation,
+                reason = "ch_idx < SYNTH_TRACKS ≤ 255"
+            )]
             let ch = ChannelNo(ch_idx as u8);
             out.push(AudioEvent::NoteOffChannel(ch, n));
         }
     }
 }
 
+/// Emit the events of `step` of `song` into `out`: synth notes and
+/// note-offs (releasing the previous note per track) and drum hits.
 fn fire_step(
     out: &mut Vec<AudioEvent>,
     song: &Song,
@@ -204,7 +217,10 @@ fn fire_step(
         if step == Step::Empty {
             continue;
         }
-        #[allow(clippy::cast_possible_truncation)] // track_idx < SYNTH_TRACKS ≤ 255
+        #[expect(
+            clippy::cast_possible_truncation,
+            reason = "track_idx < SYNTH_TRACKS ≤ 255"
+        )]
         let ch = ChannelNo(track_idx as u8);
         if let Some(prev) = active_notes[track_idx].take() {
             out.push(AudioEvent::NoteOffChannel(ch, prev));
@@ -289,9 +305,12 @@ mod tests {
 
         let step = step_frames(140.0, SR); // 4725 frames
         for (i, &at) in kicks.iter().enumerate() {
-            #[allow(clippy::cast_precision_loss)]
+            #[expect(clippy::cast_precision_loss, reason = "200 steps are exact in f64")]
             let ideal = i as f64 * step;
-            #[allow(clippy::cast_precision_loss)]
+            #[expect(
+                clippy::cast_precision_loss,
+                reason = "frame counts in this test are far below 2^53"
+            )]
             let err = (at as f64 - ideal).abs();
             assert!(err <= 1.0, "step {i} at frame {at}, expected {ideal}");
         }

@@ -1,3 +1,11 @@
+//! Binary entry point for `synthie-tracker`, a step sequencer for the
+//! synthie engine.
+//!
+//! Dispatches to the terminal (`native`) or browser (`web`) runtime; both
+//! share the application layer (`app`) and the sequencer (`tracker`). With
+//! the `mod-import` feature, the terminal build also imports `ProTracker`
+//! modules and plays the original alongside (`reference`).
+
 #![forbid(unsafe_code)]
 
 mod app;

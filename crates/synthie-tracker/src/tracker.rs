@@ -148,16 +148,36 @@ pub enum LoadError {
     /// track for.
     Channel(u8),
     /// Two lanes write the same step of the same track.
-    Overlap { track: usize, step: usize },
+    Overlap {
+        /// The synth track (0-based).
+        track: usize,
+        /// The step (row, 0-based).
+        step: usize,
+    },
     /// A patch change after the first row; the tracker has one patch per
     /// track.
-    PatchChange { track: usize, step: usize },
+    PatchChange {
+        /// The synth track (0-based).
+        track: usize,
+        /// The step (row, 0-based) of the patch change.
+        step: usize,
+    },
     /// A patch that is not in the preset bank.
     UnknownPatch(u16),
     /// A chip arpeggio, which the grid cannot hold.
-    Arpeggio { track: usize, step: usize },
+    Arpeggio {
+        /// The synth track (0-based).
+        track: usize,
+        /// The step (row, 0-based).
+        step: usize,
+    },
     /// A chord cell; a track plays one note per step.
-    Chord { track: usize, step: usize },
+    Chord {
+        /// The synth track (0-based).
+        track: usize,
+        /// The step (row, 0-based).
+        step: usize,
+    },
 }
 
 impl core::fmt::Display for LoadError {
@@ -231,14 +251,7 @@ pub fn from_pattern(song: &pattern::Song, presets: &[Patch]) -> Result<Song, Loa
                 if step > 0 {
                     return Err(LoadError::PatchChange { track, step });
                 }
-                let params = song
-                    .patches
-                    .get(usize::from(index))
-                    .ok_or(LoadError::UnknownPatch(index))?;
-                out.track_patches[track] = presets
-                    .iter()
-                    .position(|p| p.params == *params)
-                    .ok_or(LoadError::UnknownPatch(index))?;
+                out.track_patches[track] = preset_for(song, presets, index)?;
             }
             let step_value = match cell.action {
                 Action::Hold => continue,
@@ -272,6 +285,24 @@ pub fn from_pattern(song: &pattern::Song, presets: &[Patch]) -> Result<Song, Loa
         }
     }
     Ok(out)
+}
+
+/// Index into `presets` of the preset whose parameters equal the song's
+/// patch number `index`.
+///
+/// # Errors
+///
+/// [`LoadError::UnknownPatch`] when the song has no such patch or no preset
+/// matches it.
+fn preset_for(song: &pattern::Song, presets: &[Patch], index: u16) -> Result<usize, LoadError> {
+    let params = song
+        .patches
+        .get(usize::from(index))
+        .ok_or(LoadError::UnknownPatch(index))?;
+    presets
+        .iter()
+        .position(|p| p.params == *params)
+        .ok_or(LoadError::UnknownPatch(index))
 }
 
 // ─── Demo song ───────────────────────────────────────────────────────────────

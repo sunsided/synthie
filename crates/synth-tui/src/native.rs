@@ -164,6 +164,8 @@ fn run_loop(
 /// reports it released once it has been quiet for [`RELEASE_FALLBACK`].
 #[derive(Default)]
 struct ReleaseFallback {
+    /// When each piano key (by semitone index) was last pressed or
+    /// auto-repeated; `None` while it is up.
     last_press: [Option<Instant>; PIANO_KEY_COUNT],
 }
 

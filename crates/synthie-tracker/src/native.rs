@@ -28,6 +28,14 @@ use crate::tracker::player::Player;
 #[cfg(feature = "mod-import")]
 use crate::tracker::{Song, modfile};
 
+/// Run the tracker in the terminal: start audio, import a MOD given on the
+/// command line, then run the UI loop until the user quits, restoring the
+/// terminal afterwards (also on panic).
+///
+/// # Errors
+///
+/// Fails if audio output cannot be opened, the command-line file cannot be
+/// loaded, or the terminal cannot be set up or drawn to.
 pub fn main() -> Result<()> {
     // ── Set up panic hook so the terminal is always restored ─────────────────
     let default_panic = std::panic::take_hook();

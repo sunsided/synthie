@@ -230,12 +230,15 @@ fn drum_for_key(code: KeyCode) -> Option<DrumHit> {
     }
 }
 
+/// On the drum track: toggle the drum hit the key stands for, if any.
 fn handle_drum_key(code: KeyCode, state: &mut TrackerState) {
     if let Some(hit) = drum_for_key(code) {
         state.toggle_drum(hit);
     }
 }
 
+/// On a synth track: `1` or `` ` `` enters a note-off, a piano key enters
+/// its note in the current octave.
 fn handle_synth_key(code: KeyCode, state: &mut TrackerState) {
     if matches!(code, KeyCode::Char('1' | '`')) {
         state.enter_note_off();

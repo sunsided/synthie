@@ -16,6 +16,7 @@ pub struct Reference {
     playing: Arc<AtomicBool>,
     /// Set to have the audio thread rewind to the start position.
     restart: Arc<AtomicBool>,
+    /// The output stream; kept alive here, since dropping it stops playback.
     _stream: cpal::Stream,
 }
 

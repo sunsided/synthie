@@ -148,7 +148,10 @@ struct Flick {
 impl Flick {
     /// The axis moved to `deflection` (`0.0..=1.0` away from centre);
     /// whether this is a flick.
-    #[cfg_attr(any(not(feature = "midi"), target_arch = "wasm32"), allow(dead_code))]
+    #[cfg_attr(
+        all(not(feature = "midi"), not(test)),
+        expect(dead_code, reason = "only MIDI controller input calls this")
+    )]
     fn fired(&mut self, deflection: f32) -> bool {
         if self.fired {
             self.fired = deflection >= 0.25;
@@ -314,7 +317,10 @@ impl AppState {
 
     /// Sustain pedal went down or up; up releases every sustained note.
     // Only MIDI input drives this.
-    #[cfg_attr(any(not(feature = "midi"), target_arch = "wasm32"), allow(dead_code))]
+    #[cfg_attr(
+        all(not(feature = "midi"), not(test)),
+        expect(dead_code, reason = "only MIDI controller input calls this")
+    )]
     pub fn set_sustain(&mut self, down: bool) {
         self.sustain = down;
         if !down {
@@ -326,7 +332,10 @@ impl AppState {
 
     /// Trigger a one-shot drum hit at `velocity` in `0.0..=1.0`.
     // Only MIDI input drives this.
-    #[cfg_attr(any(not(feature = "midi"), target_arch = "wasm32"), allow(dead_code))]
+    #[cfg_attr(
+        not(feature = "midi"),
+        expect(dead_code, reason = "only MIDI controller input calls this")
+    )]
     pub fn drum(&self, hit: DrumHit, velocity: f32) {
         self.send(AudioEvent::DrumVelocity(hit, velocity));
     }
@@ -346,7 +355,10 @@ impl AppState {
     /// its range. The next ones (bank B) are fixed: preset, OSC waveform,
     /// filter cutoff, volume.
     // Only MIDI input drives this.
-    #[cfg_attr(any(not(feature = "midi"), target_arch = "wasm32"), allow(dead_code))]
+    #[cfg_attr(
+        all(not(feature = "midi"), not(test)),
+        expect(dead_code, reason = "only MIDI controller input calls this")
+    )]
     pub fn turn_knob(&mut self, knob: usize, t: f32) {
         match knob.checked_sub(ROW_KNOBS) {
             None => self.turn_row_knob(knob, t),
@@ -359,7 +371,10 @@ impl AppState {
     }
 
     /// Row knob `knob` turned to `t`, see [`AppState::turn_knob`].
-    #[cfg_attr(any(not(feature = "midi"), target_arch = "wasm32"), allow(dead_code))]
+    #[cfg_attr(
+        all(not(feature = "midi"), not(test)),
+        expect(dead_code, reason = "only MIDI controller input calls this")
+    )]
     fn turn_row_knob(&mut self, knob: usize, t: f32) {
         self.knob_count = self.knob_count.max(knob + 1);
         let Some(row) = self.knob_rows().nth(knob) else {
@@ -373,13 +388,17 @@ impl AppState {
 
     /// Preset knob turned to `t`: load the preset at that point of the list,
     /// once per preset, so knob jitter keeps edits made since.
-    #[cfg_attr(any(not(feature = "midi"), target_arch = "wasm32"), allow(dead_code))]
+    #[cfg_attr(
+        all(not(feature = "midi"), not(test)),
+        expect(dead_code, reason = "only MIDI controller input calls this")
+    )]
     fn select_preset_at(&mut self, t: f32) {
-        #[allow(
+        #[expect(
             clippy::cast_precision_loss,
             clippy::cast_possible_truncation,
-            clippy::cast_sign_loss
-        )] // a few dozen presets; `t` is in 0..=1
+            clippy::cast_sign_loss,
+            reason = "a few dozen presets; `t` is in 0..=1"
+        )]
         let idx = (t * (self.patches.len().saturating_sub(1)) as f32).round() as usize;
         if idx != self.selected_preset {
             self.load_preset(idx);
@@ -390,7 +409,10 @@ impl AppState {
     /// up to [`BEND_RANGE`]. With no note sounding, a flick all the way
     /// (see [`Flick`]) goes to the previous or next section.
     // Only MIDI input drives this.
-    #[cfg_attr(any(not(feature = "midi"), target_arch = "wasm32"), allow(dead_code))]
+    #[cfg_attr(
+        all(not(feature = "midi"), not(test)),
+        expect(dead_code, reason = "only MIDI controller input calls this")
+    )]
     pub fn bend_wheel(&mut self, t: f32) {
         self.send(AudioEvent::PitchBend(ChannelNo::DEFAULT, t * BEND_RANGE));
         if self.stick_x.fired(t.abs()) && self.held_notes.is_empty() {
@@ -408,7 +430,10 @@ impl AppState {
     /// preset. Only one direction: the Akai MPK mini Play's joystick sends
     /// the same values up and down.
     // Only MIDI input drives this.
-    #[cfg_attr(any(not(feature = "midi"), target_arch = "wasm32"), allow(dead_code))]
+    #[cfg_attr(
+        all(not(feature = "midi"), not(test)),
+        expect(dead_code, reason = "only MIDI controller input calls this")
+    )]
     pub fn mod_wheel(&mut self, t: f32) {
         self.send(AudioEvent::Vibrato(ChannelNo::DEFAULT, t));
         if !self.stick_y.fired(t) || !self.held_notes.is_empty() {
@@ -423,9 +448,12 @@ impl AppState {
 
     /// Set `param` to point `t` (`0.0..=1.0`) of its range; `curved`
     /// (cubic) gives rates and cutoffs fine control at the low end.
-    #[cfg_attr(any(not(feature = "midi"), target_arch = "wasm32"), allow(dead_code))]
+    #[cfg_attr(
+        all(not(feature = "midi"), not(test)),
+        expect(dead_code, reason = "only MIDI controller input calls this")
+    )]
     fn set_param_fraction(&mut self, param: Param, curved: bool, t: f32) {
-        #[allow(clippy::cast_precision_loss)] // a handful of variants
+        #[expect(clippy::cast_precision_loss, reason = "a handful of variants")]
         let value = match param.kind() {
             ParamKind::Float { min, max } if curved => min + (max - min) * t.powi(3),
             ParamKind::Float { min, max } => min + (max - min) * t,
@@ -726,207 +754,16 @@ impl AppState {
     /// Rows with an empty label are visual separators; their value holds the
     /// sub-heading text.  `level` is the value mapped onto 0‥1 for continuous
     /// parameters and `None` for enums, toggles, and separators.
-    #[allow(clippy::too_many_lines)] // one flat table of rows per section
     pub fn params_for(&self, section: Section) -> Vec<ParamRow> {
         let p = &self.params;
         match section {
-            Section::Osc => vec![
-                ParamRow::text("Wave", p.osc.waveform.name()),
-                ParamRow::new(
-                    "PW",
-                    format!("{:.2}", p.osc.pulse_width),
-                    lin(p.osc.pulse_width, 0.05, 0.95),
-                ),
-                ParamRow::new(
-                    "Det",
-                    format!("{:+.0}ct", p.osc.detune),
-                    lin(p.osc.detune, -100.0, 100.0),
-                ),
-                ParamRow::new("Noise", format!("{:.2}", p.osc.noise_mix), p.osc.noise_mix),
-                ParamRow::separator("OSC2"),
-                ParamRow::text("Wave2", p.osc2.waveform.name()),
-                ParamRow::new(
-                    "Det2",
-                    format!("{:+.0}ct", p.osc2.detune),
-                    lin(p.osc2.detune, -100.0, 100.0),
-                ),
-                ParamRow::new(
-                    "Semi2",
-                    format!("{:+.0}st", p.osc2.semitones),
-                    lin(p.osc2.semitones, -24.0, 24.0),
-                ),
-                ParamRow::new("Mix2", format!("{:.2}", p.osc2.osc2_mix), p.osc2.osc2_mix),
-                ParamRow::toggle("Sync", p.osc2.hard_sync),
-            ],
-            Section::Env => vec![
-                ParamRow::new(
-                    "Atk",
-                    format!("{:.3}s", p.env.attack),
-                    log(p.env.attack, 0.001, 4.0),
-                ),
-                ParamRow::new(
-                    "Dec",
-                    format!("{:.3}s", p.env.decay),
-                    log(p.env.decay, 0.001, 4.0),
-                ),
-                ParamRow::new("Sus", format!("{:.2}", p.env.sustain), p.env.sustain),
-                ParamRow::new(
-                    "Rel",
-                    format!("{:.2}s", p.env.release),
-                    log(p.env.release, 0.001, 8.0),
-                ),
-                ParamRow::toggle("Rev", p.env.env_reverse),
-                ParamRow::new(
-                    "Glide",
-                    format!("{:.2}s", p.global.glide_time),
-                    lin(p.global.glide_time, 0.0, 2.0),
-                ),
-            ],
-            Section::Filter => vec![
-                ParamRow::text("Mode", p.filter.filter_mode.name()),
-                ParamRow::new(
-                    "Cut",
-                    format!("{:.0}Hz", p.filter.cutoff),
-                    log(p.filter.cutoff, 20.0, 18000.0),
-                ),
-                ParamRow::new(
-                    "Res",
-                    format!("{:.2}", p.filter.resonance),
-                    lin(p.filter.resonance, 0.0, 0.99),
-                ),
-                ParamRow::new("Drive", format!("{:.2}", p.filter.drive), p.filter.drive),
-            ],
-            Section::Lfo => vec![
-                ParamRow::new(
-                    "Rate",
-                    format!("{:.2}Hz", p.lfo.lfo_rate),
-                    log(p.lfo.lfo_rate, 0.01, 20.0),
-                ),
-                ParamRow::new("Depth", format!("{:.2}", p.lfo.lfo_depth), p.lfo.lfo_depth),
-                ParamRow::text("Tgt", p.lfo.lfo_target.name()),
-            ],
-            Section::Mod => vec![
-                ParamRow::new(
-                    "Rate",
-                    format!("{:.2}Hz", p.lfo.lfo_rate),
-                    log(p.lfo.lfo_rate, 0.01, 20.0),
-                ),
-                ParamRow::new("Depth", format!("{:.2}", p.lfo.lfo_depth), p.lfo.lfo_depth),
-                ParamRow::text("Shape", p.lfo.lfo_shape.name()),
-                ParamRow::text("Tgt", p.lfo.lfo_target.name()),
-                ParamRow::separator("LFO2"),
-                ParamRow::new(
-                    "Rate2",
-                    format!("{:.2}Hz", p.lfo2.lfo_rate),
-                    log(p.lfo2.lfo_rate, 0.01, 20.0),
-                ),
-                ParamRow::new("Dep2", format!("{:.2}", p.lfo2.lfo_depth), p.lfo2.lfo_depth),
-                ParamRow::text("Shp2", p.lfo2.lfo_shape.name()),
-                ParamRow::text("Tgt2", p.lfo2.lfo_target.name()),
-                ParamRow::separator("FILTER ENV"),
-                ParamRow::new(
-                    "FAtk",
-                    format!("{:.3}s", p.filter_env.attack),
-                    log(p.filter_env.attack, 0.001, 4.0),
-                ),
-                ParamRow::new(
-                    "FDec",
-                    format!("{:.3}s", p.filter_env.decay),
-                    log(p.filter_env.decay, 0.001, 4.0),
-                ),
-                ParamRow::new(
-                    "FSus",
-                    format!("{:.2}", p.filter_env.sustain),
-                    p.filter_env.sustain,
-                ),
-                ParamRow::new(
-                    "FRel",
-                    format!("{:.2}s", p.filter_env.release),
-                    log(p.filter_env.release, 0.001, 8.0),
-                ),
-                ParamRow::new(
-                    "FDep",
-                    format!("{:+.2}", p.filter_env.depth),
-                    lin(p.filter_env.depth, -1.0, 1.0),
-                ),
-                ParamRow::separator("PITCH ENV"),
-                ParamRow::new(
-                    "PAtk",
-                    format!("{:.3}s", p.pitch_env.attack),
-                    log(p.pitch_env.attack, 0.001, 4.0),
-                ),
-                ParamRow::new(
-                    "PDec",
-                    format!("{:.3}s", p.pitch_env.decay),
-                    log(p.pitch_env.decay, 0.001, 4.0),
-                ),
-                ParamRow::new(
-                    "PSus",
-                    format!("{:.2}", p.pitch_env.sustain),
-                    p.pitch_env.sustain,
-                ),
-                ParamRow::new(
-                    "PRel",
-                    format!("{:.2}s", p.pitch_env.release),
-                    log(p.pitch_env.release, 0.001, 8.0),
-                ),
-                ParamRow::new(
-                    "PDep",
-                    format!("{:+.2}", p.pitch_env.depth),
-                    lin(p.pitch_env.depth, -1.0, 1.0),
-                ),
-            ],
-            Section::Sfx => vec![
-                ParamRow::text("Gen", SfxAction::ALL[self.sfx_action].name()),
-                ParamRow::new(
-                    "Slide",
-                    format!("{:+.2}o/s", p.sfx.slide),
-                    lin(p.sfx.slide, -20.0, 20.0),
-                ),
-                ParamRow::new(
-                    "Accel",
-                    format!("{:+.0}", p.sfx.slide_accel),
-                    lin(p.sfx.slide_accel, -100.0, 100.0),
-                ),
-                ParamRow::new(
-                    "MinF",
-                    format!("{:.0}Hz", p.sfx.min_freq),
-                    lin(p.sfx.min_freq, 0.0, 2000.0),
-                ),
-                ParamRow::new(
-                    "Jump",
-                    format!("{:+.0}st", p.sfx.jump_semitones),
-                    lin(p.sfx.jump_semitones, -24.0, 24.0),
-                ),
-                ParamRow::new(
-                    "JTime",
-                    format!("{:.2}s", p.sfx.jump_time),
-                    lin(p.sfx.jump_time, 0.0, 2.0),
-                ),
-                ParamRow::new(
-                    "PWSwp",
-                    format!("{:+.1}/s", p.sfx.pw_sweep),
-                    lin(p.sfx.pw_sweep, -4.0, 4.0),
-                ),
-                ParamRow::new(
-                    "Rpt",
-                    format!("{:.1}Hz", p.sfx.repeat_rate),
-                    lin(p.sfx.repeat_rate, 0.0, 50.0),
-                ),
-            ],
-            Section::Fx => vec![
-                ParamRow::new("RvbMix", format!("{:.2}", p.fx.reverb_mix), p.fx.reverb_mix),
-                ParamRow::new(
-                    "RvbSz",
-                    format!("{:.2}", p.fx.reverb_size),
-                    p.fx.reverb_size,
-                ),
-                ParamRow::new(
-                    "RvbDmp",
-                    format!("{:.2}", p.fx.reverb_damping),
-                    p.fx.reverb_damping,
-                ),
-            ],
+            Section::Osc => osc_rows(p),
+            Section::Env => env_rows(p),
+            Section::Filter => filter_rows(p),
+            Section::Lfo => lfo_rows(p),
+            Section::Mod => mod_rows(p),
+            Section::Sfx => sfx_rows(p, self.sfx_action),
+            Section::Fx => fx_rows(p),
             // The preset browser renders `self.patches` directly.
             Section::Presets => Vec::new(),
         }
@@ -979,6 +816,240 @@ impl ParamRow {
     }
 }
 
+/// Rows of the oscillator section: OSC1 and OSC2.
+fn osc_rows(p: &SynthParams) -> Vec<ParamRow> {
+    vec![
+        ParamRow::text("Wave", p.osc.waveform.name()),
+        ParamRow::new(
+            "PW",
+            format!("{:.2}", p.osc.pulse_width),
+            lin(p.osc.pulse_width, 0.05, 0.95),
+        ),
+        ParamRow::new(
+            "Det",
+            format!("{:+.0}ct", p.osc.detune),
+            lin(p.osc.detune, -100.0, 100.0),
+        ),
+        ParamRow::new("Noise", format!("{:.2}", p.osc.noise_mix), p.osc.noise_mix),
+        ParamRow::separator("OSC2"),
+        ParamRow::text("Wave2", p.osc2.waveform.name()),
+        ParamRow::new(
+            "Det2",
+            format!("{:+.0}ct", p.osc2.detune),
+            lin(p.osc2.detune, -100.0, 100.0),
+        ),
+        ParamRow::new(
+            "Semi2",
+            format!("{:+.0}st", p.osc2.semitones),
+            lin(p.osc2.semitones, -24.0, 24.0),
+        ),
+        ParamRow::new("Mix2", format!("{:.2}", p.osc2.osc2_mix), p.osc2.osc2_mix),
+        ParamRow::toggle("Sync", p.osc2.hard_sync),
+    ]
+}
+
+/// Rows of the amplitude envelope section, plus glide.
+fn env_rows(p: &SynthParams) -> Vec<ParamRow> {
+    vec![
+        ParamRow::new(
+            "Atk",
+            format!("{:.3}s", p.env.attack),
+            log(p.env.attack, 0.001, 4.0),
+        ),
+        ParamRow::new(
+            "Dec",
+            format!("{:.3}s", p.env.decay),
+            log(p.env.decay, 0.001, 4.0),
+        ),
+        ParamRow::new("Sus", format!("{:.2}", p.env.sustain), p.env.sustain),
+        ParamRow::new(
+            "Rel",
+            format!("{:.2}s", p.env.release),
+            log(p.env.release, 0.001, 8.0),
+        ),
+        ParamRow::toggle("Rev", p.env.env_reverse),
+        ParamRow::new(
+            "Glide",
+            format!("{:.2}s", p.global.glide_time),
+            lin(p.global.glide_time, 0.0, 2.0),
+        ),
+    ]
+}
+
+/// Rows of the filter section.
+fn filter_rows(p: &SynthParams) -> Vec<ParamRow> {
+    vec![
+        ParamRow::text("Mode", p.filter.filter_mode.name()),
+        ParamRow::new(
+            "Cut",
+            format!("{:.0}Hz", p.filter.cutoff),
+            log(p.filter.cutoff, 20.0, 18000.0),
+        ),
+        ParamRow::new(
+            "Res",
+            format!("{:.2}", p.filter.resonance),
+            lin(p.filter.resonance, 0.0, 0.99),
+        ),
+        ParamRow::new("Drive", format!("{:.2}", p.filter.drive), p.filter.drive),
+    ]
+}
+
+/// Rows of the LFO section.
+fn lfo_rows(p: &SynthParams) -> Vec<ParamRow> {
+    vec![
+        ParamRow::new(
+            "Rate",
+            format!("{:.2}Hz", p.lfo.lfo_rate),
+            log(p.lfo.lfo_rate, 0.01, 20.0),
+        ),
+        ParamRow::new("Depth", format!("{:.2}", p.lfo.lfo_depth), p.lfo.lfo_depth),
+        ParamRow::text("Tgt", p.lfo.lfo_target.name()),
+    ]
+}
+
+/// Rows of the modulation section: the LFO with its shape, LFO2, then the
+/// envelopes from [`mod_env_rows`].
+fn mod_rows(p: &SynthParams) -> Vec<ParamRow> {
+    let mut rows = vec![
+        ParamRow::new(
+            "Rate",
+            format!("{:.2}Hz", p.lfo.lfo_rate),
+            log(p.lfo.lfo_rate, 0.01, 20.0),
+        ),
+        ParamRow::new("Depth", format!("{:.2}", p.lfo.lfo_depth), p.lfo.lfo_depth),
+        ParamRow::text("Shape", p.lfo.lfo_shape.name()),
+        ParamRow::text("Tgt", p.lfo.lfo_target.name()),
+        ParamRow::separator("LFO2"),
+        ParamRow::new(
+            "Rate2",
+            format!("{:.2}Hz", p.lfo2.lfo_rate),
+            log(p.lfo2.lfo_rate, 0.01, 20.0),
+        ),
+        ParamRow::new("Dep2", format!("{:.2}", p.lfo2.lfo_depth), p.lfo2.lfo_depth),
+        ParamRow::text("Shp2", p.lfo2.lfo_shape.name()),
+        ParamRow::text("Tgt2", p.lfo2.lfo_target.name()),
+    ];
+    rows.extend(mod_env_rows(p));
+    rows
+}
+
+/// Rows of the filter and pitch envelopes in the modulation section.
+fn mod_env_rows(p: &SynthParams) -> Vec<ParamRow> {
+    vec![
+        ParamRow::separator("FILTER ENV"),
+        ParamRow::new(
+            "FAtk",
+            format!("{:.3}s", p.filter_env.attack),
+            log(p.filter_env.attack, 0.001, 4.0),
+        ),
+        ParamRow::new(
+            "FDec",
+            format!("{:.3}s", p.filter_env.decay),
+            log(p.filter_env.decay, 0.001, 4.0),
+        ),
+        ParamRow::new(
+            "FSus",
+            format!("{:.2}", p.filter_env.sustain),
+            p.filter_env.sustain,
+        ),
+        ParamRow::new(
+            "FRel",
+            format!("{:.2}s", p.filter_env.release),
+            log(p.filter_env.release, 0.001, 8.0),
+        ),
+        ParamRow::new(
+            "FDep",
+            format!("{:+.2}", p.filter_env.depth),
+            lin(p.filter_env.depth, -1.0, 1.0),
+        ),
+        ParamRow::separator("PITCH ENV"),
+        ParamRow::new(
+            "PAtk",
+            format!("{:.3}s", p.pitch_env.attack),
+            log(p.pitch_env.attack, 0.001, 4.0),
+        ),
+        ParamRow::new(
+            "PDec",
+            format!("{:.3}s", p.pitch_env.decay),
+            log(p.pitch_env.decay, 0.001, 4.0),
+        ),
+        ParamRow::new(
+            "PSus",
+            format!("{:.2}", p.pitch_env.sustain),
+            p.pitch_env.sustain,
+        ),
+        ParamRow::new(
+            "PRel",
+            format!("{:.2}s", p.pitch_env.release),
+            log(p.pitch_env.release, 0.001, 8.0),
+        ),
+        ParamRow::new(
+            "PDep",
+            format!("{:+.2}", p.pitch_env.depth),
+            lin(p.pitch_env.depth, -1.0, 1.0),
+        ),
+    ]
+}
+
+/// Rows of the sound-effect section; `sfx_action` indexes [`SfxAction::ALL`].
+fn sfx_rows(p: &SynthParams, sfx_action: usize) -> Vec<ParamRow> {
+    vec![
+        ParamRow::text("Gen", SfxAction::ALL[sfx_action].name()),
+        ParamRow::new(
+            "Slide",
+            format!("{:+.2}o/s", p.sfx.slide),
+            lin(p.sfx.slide, -20.0, 20.0),
+        ),
+        ParamRow::new(
+            "Accel",
+            format!("{:+.0}", p.sfx.slide_accel),
+            lin(p.sfx.slide_accel, -100.0, 100.0),
+        ),
+        ParamRow::new(
+            "MinF",
+            format!("{:.0}Hz", p.sfx.min_freq),
+            lin(p.sfx.min_freq, 0.0, 2000.0),
+        ),
+        ParamRow::new(
+            "Jump",
+            format!("{:+.0}st", p.sfx.jump_semitones),
+            lin(p.sfx.jump_semitones, -24.0, 24.0),
+        ),
+        ParamRow::new(
+            "JTime",
+            format!("{:.2}s", p.sfx.jump_time),
+            lin(p.sfx.jump_time, 0.0, 2.0),
+        ),
+        ParamRow::new(
+            "PWSwp",
+            format!("{:+.1}/s", p.sfx.pw_sweep),
+            lin(p.sfx.pw_sweep, -4.0, 4.0),
+        ),
+        ParamRow::new(
+            "Rpt",
+            format!("{:.1}Hz", p.sfx.repeat_rate),
+            lin(p.sfx.repeat_rate, 0.0, 50.0),
+        ),
+    ]
+}
+
+/// Rows of the shared effects section.
+fn fx_rows(p: &SynthParams) -> Vec<ParamRow> {
+    vec![
+        ParamRow::new("RvbMix", format!("{:.2}", p.fx.reverb_mix), p.fx.reverb_mix),
+        ParamRow::new(
+            "RvbSz",
+            format!("{:.2}", p.fx.reverb_size),
+            p.fx.reverb_size,
+        ),
+        ParamRow::new(
+            "RvbDmp",
+            format!("{:.2}", p.fx.reverb_damping),
+            p.fx.reverb_damping,
+        ),
+    ]
+}
+
 /// Linear position of `v` within `lo..=hi`.
 fn lin(v: f32, lo: f32, hi: f32) -> f32 {
     (v - lo) / (hi - lo)
@@ -1016,7 +1087,7 @@ impl Step {
             Step::Whole => value.round() + d.signum(),
             Step::Cycle => match param.kind() {
                 ParamKind::Choice(names) if d != 0.0 => {
-                    #[allow(clippy::cast_precision_loss)] // a handful of variants
+                    #[expect(clippy::cast_precision_loss, reason = "a handful of variants")]
                     let n = names.len() as f32;
                     (value + d.signum()).rem_euclid(n)
                 }
@@ -1237,7 +1308,7 @@ mod tests {
             for row in 0..section.param_count() {
                 if let Some((param, step)) = row_param(section, row) {
                     let value = param.get(&params);
-                    #[allow(clippy::float_cmp)] // must be exactly unchanged
+                    #[expect(clippy::float_cmp, reason = "must be exactly unchanged")]
                     let same = step.apply(param, value, 0.0) == value;
                     assert!(same, "{section:?} row {row}");
                 }

@@ -63,23 +63,8 @@ fn make_midi(octave: i8, semitone: u8) -> MidiNote {
 
 /// Process a single key event.  Returns `true` if the application should quit.
 pub fn handle_key(key: Key, state: &mut AppState) -> bool {
-    // Ctrl+C / Ctrl+Q → quit
     if key.ctrl {
-        match key.code {
-            KeyCode::Char('c' | 'q') => return CAN_QUIT,
-            KeyCode::Char('s') => {
-                // Ctrl+S: save current params as user patch (quick save)
-                let name = format!("User {}", state.patches.len() + 1);
-                state.save_current_as_preset(&name);
-                return false;
-            }
-            #[cfg(not(target_arch = "wasm32"))]
-            KeyCode::Char('e') => {
-                state.export_wav();
-                return false;
-            }
-            _ => return false,
-        }
+        return handle_ctrl_key(key, state);
     }
 
     // Quit dialog / command line capture key presses while open.
@@ -114,7 +99,36 @@ pub fn handle_key(key: Key, state: &mut AppState) -> bool {
         return false;
     }
 
-    // Application control keys
+    handle_control_key(key, state)
+}
+
+/// Handle a key pressed together with Ctrl: Ctrl+C / Ctrl+Q quit, Ctrl+S
+/// quick-saves a user patch, Ctrl+E exports a WAV (native only).
+///
+/// Returns `true` if the application should quit.
+fn handle_ctrl_key(key: Key, state: &mut AppState) -> bool {
+    match key.code {
+        KeyCode::Char('c' | 'q') => CAN_QUIT,
+        KeyCode::Char('s') => {
+            // Ctrl+S: save current params as user patch (quick save)
+            let name = format!("User {}", state.patches.len() + 1);
+            state.save_current_as_preset(&name);
+            false
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        KeyCode::Char('e') => {
+            state.export_wav();
+            false
+        }
+        _ => false,
+    }
+}
+
+/// Handle application control keys (sections, parameters, volume, octave,
+/// presets) once modal dialogs and piano keys have had their turn.
+///
+/// Returns `true` if the application should quit.
+fn handle_control_key(key: Key, state: &mut AppState) -> bool {
     match key.code {
         KeyCode::F(12) if CAN_QUIT => return true,
 

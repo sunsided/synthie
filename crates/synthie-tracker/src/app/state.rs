@@ -73,7 +73,10 @@ impl TrackerState {
 
         // Pre-load default presets onto each channel.
         for (ch_idx, patch) in presets.iter().take(SYNTH_TRACKS).enumerate() {
-            #[allow(clippy::cast_possible_truncation)] // ch_idx < SYNTH_TRACKS ≤ 255
+            #[expect(
+                clippy::cast_possible_truncation,
+                reason = "ch_idx < SYNTH_TRACKS ≤ 255"
+            )]
             let ch = ChannelNo(ch_idx as u8);
             let _ = event_tx.try_send(AudioEvent::LoadPatchChannel(
                 ch,
@@ -256,6 +259,7 @@ impl TrackerState {
         self.set_synth_step(Step::Off);
     }
 
+    /// Write `step` at the cursor; does nothing on the drum track.
     fn set_synth_step(&mut self, step: Step) {
         if self.cursor_track < SYNTH_TRACKS {
             self.song.pattern.synth[self.cursor_track][self.cursor_row] = step;
@@ -371,10 +375,15 @@ impl TrackerState {
 
     // ─── Internal helpers ────────────────────────────────────────────────────
 
+    /// Send `track`'s assigned preset to its synth channel; does nothing if
+    /// the preset index is out of range.
     fn reload_track_patch(&self, track: usize) {
         let patch_idx = self.song.track_patches[track];
         if let Some(patch) = self.presets.get(patch_idx) {
-            #[allow(clippy::cast_possible_truncation)] // track < SYNTH_TRACKS ≤ 255
+            #[expect(
+                clippy::cast_possible_truncation,
+                reason = "track < SYNTH_TRACKS ≤ 255"
+            )]
             let ch = ChannelNo(track as u8);
             let _ = self.event_tx.try_send(AudioEvent::LoadPatchChannel(
                 ch,
