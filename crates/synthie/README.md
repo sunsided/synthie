@@ -117,3 +117,11 @@ note-offs, drum hits, chip arpeggios, patch changes).
 ## Terminal UI
 
 The [`synth-tui`](../synth-tui/) crate provides a full ratatui-based terminal UI. See the [repository root](https://github.com/sunsided/synthie) for screenshots.
+
+## License
+
+Licensed under the [European Union Public Licence v1.2](https://github.com/sunsided/synthie/blob/main/LICENSE-EUPL-1.2) (`EUPL-1.2`).
+
+The example programs in [`examples/`](https://github.com/sunsided/synthie/tree/main/crates/synthie/examples) are public domain ([CC0-1.0](https://github.com/sunsided/synthie/blob/main/LICENSES/CC0-1.0.txt)): copy them into anything, no attribution needed.
+
+Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in this work by you shall be licensed as above, without any additional terms or conditions.

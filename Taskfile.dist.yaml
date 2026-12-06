@@ -409,6 +409,8 @@ tasks:
         echo '{ "type": "commonjs" }' > {{.OUT}}/node/package.json
         sed 's/"version": "0.0.0"/"version": "{{.VERSION}}"/' {{.CRATE}}/npm/package.json > {{.OUT}}/package.json
       - cp {{.CRATE}}/npm/README.md {{.OUT}}/README.md
+      # npm always packs a top-level LICENSE file.
+      - cp {{.ROOT_DIR}}/LICENSE-EUPL-1.2 {{.OUT}}/LICENSE
       # AudioWorklet entry point (+ TextDecoder/TextEncoder polyfill) and its
       # main-thread client next to the web glue.
       - cp {{.CRATE}}/npm/worklet.js {{.CRATE}}/npm/text-polyfill.js {{.CRATE}}/npm/client.js {{.CRATE}}/npm/client.d.ts {{.OUT}}/web/
