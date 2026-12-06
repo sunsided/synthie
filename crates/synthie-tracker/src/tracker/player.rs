@@ -26,8 +26,6 @@ use super::{SYNTH_TRACKS, Song, Step};
 /// Bounds how long a play / stop / edit message waits (~6 ms at 44.1 kHz).
 const MAX_TICK_FRAMES: usize = 256;
 
-// ─── Control messages ────────────────────────────────────────────────────────
-
 /// Messages sent from the UI thread to the sequencer.
 ///
 /// Songs travel by value: they are heap-free, so the audio thread never frees
@@ -40,8 +38,6 @@ enum PlayerCtrl {
     /// Update the song snapshot without interrupting playback.
     Update(Song),
 }
-
-// ─── Player handle ───────────────────────────────────────────────────────────
 
 /// UI-side handle to the [`TrackerSequencer`] running on the audio thread.
 pub struct Player {
@@ -97,8 +93,6 @@ impl Player {
         let _ = self.ctrl_tx.try_send(PlayerCtrl::Update(song));
     }
 }
-
-// ─── Sequencer ───────────────────────────────────────────────────────────────
 
 /// Audio-thread half of the player; see the module docs.
 pub struct TrackerSequencer {
@@ -180,8 +174,6 @@ impl Sequencer for TrackerSequencer {
         wait
     }
 }
-
-// ─── Helpers ─────────────────────────────────────────────────────────────────
 
 /// Length of one 16th-note step in frames.
 fn step_frames(bpm: f32, sample_rate: f32) -> f64 {

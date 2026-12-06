@@ -19,8 +19,6 @@ use crate::tracker::{
     DRUM_TRACK, DrumStep, STEPS, SYNTH_TRACKS, Song, Step, TOTAL_TRACKS, demo_song,
 };
 
-// ─── TrackerState ────────────────────────────────────────────────────────────
-
 /// All mutable state owned by the UI thread.
 pub struct TrackerState {
     /// Song being edited.
@@ -105,15 +103,11 @@ impl TrackerState {
         }
     }
 
-    // ─── Audio health ─────────────────────────────────────────────────────────
-
     /// `true` while the CPAL stream is healthy; `false` after a fatal error.
     #[must_use]
     pub fn audio_ok(&self) -> bool {
         self.audio_ok.load(Ordering::Relaxed)
     }
-
-    // ─── Activity meters ─────────────────────────────────────────────────────
 
     /// Which tracks trigger something on `step`.
     #[must_use]
@@ -149,8 +143,6 @@ impl TrackerState {
         }
         self.last_step = step;
     }
-
-    // ─── Playback ────────────────────────────────────────────────────────────
 
     /// `true` while the sequencer is running.
     #[must_use]
@@ -213,8 +205,6 @@ impl TrackerState {
         self.player.update_song(self.song.clone());
     }
 
-    // ─── Cursor movement ─────────────────────────────────────────────────────
-
     /// Move the cursor up one row, wrapping to the last step.
     pub fn cursor_up(&mut self) {
         if self.cursor_row == 0 {
@@ -242,8 +232,6 @@ impl TrackerState {
     pub fn cursor_right(&mut self) {
         self.cursor_track = (self.cursor_track + 1) % TOTAL_TRACKS;
     }
-
-    // ─── Note entry ──────────────────────────────────────────────────────────
 
     /// Enter a note at the cursor position on a synth track, then advance.
     ///
@@ -281,8 +269,6 @@ impl TrackerState {
         self.cursor_down();
     }
 
-    // ─── Drum entry ──────────────────────────────────────────────────────────
-
     /// Toggle a drum hit at the cursor row and advance.
     ///
     /// No-op if the cursor is on a synth track.
@@ -293,8 +279,6 @@ impl TrackerState {
             self.cursor_down();
         }
     }
-
-    // ─── BPM / octave ────────────────────────────────────────────────────────
 
     /// Increase BPM by 1 (max 300).
     pub fn bpm_up(&mut self) {
@@ -317,8 +301,6 @@ impl TrackerState {
     pub fn octave_down(&mut self) {
         self.octave = (self.octave - 1).max(0);
     }
-
-    // ─── Patch selection ─────────────────────────────────────────────────────
 
     /// Cycle to the next preset on the current synth track.
     pub fn next_patch(&mut self) {
@@ -344,14 +326,10 @@ impl TrackerState {
         }
     }
 
-    // ─── Panic ───────────────────────────────────────────────────────────────
-
     /// Silence all voices immediately.
     pub fn panic_all(&self) {
         let _ = self.event_tx.try_send(AudioEvent::Panic);
     }
-
-    // ─── Pattern length ──────────────────────────────────────────────────────
 
     /// Increase the active pattern length by 1 step (max `STEPS`).
     pub fn pattern_len_up(&mut self) {
@@ -372,8 +350,6 @@ impl TrackerState {
             self.notify_player();
         }
     }
-
-    // ─── Internal helpers ────────────────────────────────────────────────────
 
     /// Send `track`'s assigned preset to its synth channel; does nothing if
     /// the preset index is out of range.

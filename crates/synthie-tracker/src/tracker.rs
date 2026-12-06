@@ -24,8 +24,6 @@ pub const TOTAL_TRACKS: usize = SYNTH_TRACKS + 1;
 /// Index of the drum track within `TOTAL_TRACKS`.
 pub const DRUM_TRACK: usize = SYNTH_TRACKS;
 
-// ─── Step ────────────────────────────────────────────────────────────────────
-
 /// A single step on a synth track.
 ///
 /// Notes sustain until the next [`Step::Note`] or [`Step::Off`] on the same
@@ -40,8 +38,6 @@ pub enum Step {
     /// Release the sounding note (shown as `===`).
     Off,
 }
-
-// ─── DrumStep ────────────────────────────────────────────────────────────────
 
 /// The drum kit, in column order: every hit the drum machine can play.
 pub const KIT: [DrumHit; KIT_SIZE] = DrumHit::ALL;
@@ -89,8 +85,6 @@ fn kit_index(hit: DrumHit) -> Option<usize> {
     KIT.iter().position(|&h| h == hit)
 }
 
-// ─── Pattern ─────────────────────────────────────────────────────────────────
-
 /// One pattern: `SYNTH_TRACKS` columns × `STEPS` rows plus a drum track.
 #[derive(Debug, Clone)]
 pub struct Pattern {
@@ -111,8 +105,6 @@ impl Default for Pattern {
         }
     }
 }
-
-// ─── Song ────────────────────────────────────────────────────────────────────
 
 /// Full song data: one pattern + BPM + per-track preset assignments.
 ///
@@ -136,8 +128,6 @@ impl Default for Song {
         }
     }
 }
-
-// ─── Loading pattern songs ───────────────────────────────────────────────────
 
 /// Why a pattern song does not fit the tracker grid.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -305,8 +295,6 @@ fn preset_for(song: &pattern::Song, presets: &[Patch], index: u16) -> Result<usi
         .ok_or(LoadError::UnknownPatch(index))
 }
 
-// ─── Demo song ───────────────────────────────────────────────────────────────
-
 /// The startup demo: [`synthie::songs::lazy_jones`], the Lazy Jones /
 /// Kernkraft 400 hook. The `lazy_jones` example plays the same song.
 ///
@@ -318,8 +306,6 @@ pub fn demo_song() -> Song {
     from_pattern(&synthie::songs::lazy_jones(), &default_patches())
         .expect("the built-in demo song fits the tracker")
 }
-
-// ─── Helpers ─────────────────────────────────────────────────────────────────
 
 /// Format a MIDI note number as a tracker-style string (e.g. `"C-4"`, `"C#4"`).
 ///

@@ -91,7 +91,7 @@ pub fn handle_key(key: Key, state: &mut TrackerState) -> bool {
         return CAN_QUIT && matches!(key.code, KeyCode::Char('c' | 'q'));
     }
 
-    // ── Quit dialog / command line ────────────────────────────────────────────
+    // Quit dialog / command line.
     match state.modal.handle_key(key) {
         ModalAction::Ignored => {}
         ModalAction::Consumed => return false,
@@ -102,7 +102,7 @@ pub fn handle_key(key: Key, state: &mut TrackerState) -> bool {
         }
     }
 
-    // ── Help overlay ──────────────────────────────────────────────────────────
+    // Help overlay.
     if key.code == KeyCode::F(1) {
         state.show_help = !state.show_help;
         return false;
@@ -113,7 +113,7 @@ pub fn handle_key(key: Key, state: &mut TrackerState) -> bool {
         return false;
     }
 
-    // ── Global controls ───────────────────────────────────────────────────────
+    // Global controls.
     match key.code {
         KeyCode::F(12) if CAN_QUIT => return true,
         KeyCode::Esc => {

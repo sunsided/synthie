@@ -84,7 +84,7 @@ jobs:
         with:
           persist-credentials: false
       - name: No `// ----` separator comments
-        run: "! grep -rnE --include='*.rs' --exclude-dir=target --exclude-dir=.git --exclude-dir=node_modules '^[[:space:]]*//+[[:space:]]*[-=*#~_/]{4,}' ."
+        run: "! grep -rnE --include='*.rs' --exclude-dir=target --exclude-dir=.git --exclude-dir=node_modules -e '^[[:space:]]*//+[[:space:]]*[-=*#~_/]{4,}' -e '^[[:space:]]*//([^/!]|$).*(─|━|═){3,}' ."
       - name: Absolute URLs in README files
         run: "! grep -rnoE --include='README.md' --exclude-dir=target --exclude-dir=.git --exclude-dir=node_modules --exclude-dir=review '(\\]\\(|src=\")[^)\"]*' . | grep -vE ':(\\]\\(|src=\")(https?://|#|mailto:)'"
       - name: Typos
